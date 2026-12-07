@@ -19,34 +19,48 @@ class AdminAuthTest extends TestCase
     {
         $this->app['auth']->forgetGuards();
         $this->app['session']->forgetDrivers();
+        $this->app->forgetInstance('session.store');
 
-        return $this->fromSite()
-            ->withCredentials()
-            ->withServerVariables(['REMOTE_ADDR' => $ip])
+        return $this->withServerVariables(['REMOTE_ADDR' => $ip])
             ->withCookies($cookies)
-            ->postJson('/api/admin/login', ['email' => $email, 'password' => $password]);
+            ->post('/admin/login', ['email' => $email, 'password' => $password]);
     }
 
-    public function test_bez_session_su_admin_trasy_401(): void
+    private function fresh(string $ip = '198.51.100.90'): static
     {
-        foreach (['/api/admin/me', '/api/admin/overview', '/api/admin/export'] as $url) {
-            $this->fromSite()->getJson($url)->assertUnauthorized();
+        $this->app['auth']->forgetGuards();
+        $this->app['session']->forgetDrivers();
+        $this->app->forgetInstance('session.store');
+
+        return $this->withServerVariables(['REMOTE_ADDR' => $ip]);
+    }
+
+    public function test_bez_prihlasenia_presmeruje_na_login(): void
+    {
+        foreach (['/admin', '/admin/prehlad', '/admin/export'] as $url) {
+            $this->get($url)->assertRedirect('/admin/login');
         }
-        $this->fromSite()->postJson('/api/admin/wipe', ['confirmText' => 'VYMAZAŤ'])->assertUnauthorized();
+        $this->post('/admin/wipe', ['confirmText' => 'VYMAZAŤ'])->assertRedirect('/admin/login');
+        $this->get('/api/admin/overview')->assertNotFound();
     }
 
-    public function test_login_bez_stateful_domeny_nic_nezapise(): void
+    public function test_login_stranka_ma_csp_s_nonce_a_noindex(): void
     {
-        $this->createAdmin();
-        $this->postJson('/api/admin/login', ['email' => 'org@example.com', 'password' => self::ADMIN_PASSWORD])->assertStatus(400);
-        $this->assertDatabaseCount('login_attempts', 0);
+        $res = $this->get('/admin/login')->assertOk()->assertSee('Admin login');
+        $csp = $res->headers->get('Content-Security-Policy');
+        $this->assertMatchesRegularExpression("/script-src 'nonce-[A-Za-z0-9_-]+'/", $csp);
+        $this->assertStringContainsString("frame-ancestors 'none'", $csp);
+        $this->assertStringNotContainsString('unsafe-inline', $csp);
+        preg_match("/'nonce-([A-Za-z0-9_-]+)'/", $csp, $m);
+        $this->assertStringContainsString('<script nonce="'.$m[1].'">', $res->getContent());
+        $this->assertSame('noindex, nofollow', $res->headers->get('X-Robots-Tag'));
+        $this->assertStringContainsString('no-store', $res->headers->get('Cache-Control'));
     }
 
     public function test_uspesne_prihlasenie_session_cookie_zariadenie_a_audit(): void
     {
         $user = $this->createAdmin();
-        $res = $this->login(self::ADMIN_PASSWORD, email: 'ORG@Example.com')->assertOk()
-            ->assertJson(['ok' => true, 'user' => ['email' => 'org@example.com', 'name' => 'Organizátor']]);
+        $res = $this->login(self::ADMIN_PASSWORD, email: 'ORG@Example.com')->assertRedirect('/admin');
 
         $device = $res->getCookie('__Host-gj_device');
         $this->assertNotNull($device);
@@ -64,13 +78,16 @@ class AdminAuthTest extends TestCase
         $this->assertNotNull($session);
         $this->assertNull($session->ip_address);
         $this->assertNull($session->user_agent);
+
+        $this->get('/admin')->assertOk()->assertSee('Admin panel');
+        $this->get('/admin/login')->assertRedirect('/admin');
     }
 
     public function test_zle_heslo_a_neexistujuci_ucet_maju_rovnaku_hlasku(): void
     {
         $this->createAdmin();
-        $this->login('zle-heslo')->assertStatus(422)->assertExactJson(['ok' => false, 'message' => self::MSG_FAILED]);
-        $this->login(self::ADMIN_PASSWORD, email: 'nikto@example.com')->assertStatus(422)->assertExactJson(['ok' => false, 'message' => self::MSG_FAILED]);
+        $this->login('zle-heslo')->assertStatus(422)->assertSee(self::MSG_FAILED)->assertSee('value="org@example.com"', false);
+        $this->login(self::ADMIN_PASSWORD, email: 'nikto@example.com')->assertStatus(422)->assertSee(self::MSG_FAILED);
         $this->assertSame(2, DB::table('admin_audit')->where('action', 'login_fail')->whereNull('user_id')->count());
     }
 
@@ -80,9 +97,9 @@ class AdminAuthTest extends TestCase
         for ($i = 0; $i < 5; $i++) {
             $this->login("zle-{$i}")->assertStatus(422);
         }
-        $this->login(self::ADMIN_PASSWORD)->assertStatus(422)->assertJson(['message' => self::MSG_FAILED]);
+        $this->login(self::ADMIN_PASSWORD)->assertStatus(422)->assertSee(self::MSG_FAILED);
         $this->assertDatabaseHas('admin_audit', ['action' => 'login_fail_locked']);
-        $this->login(self::ADMIN_PASSWORD, '198.51.100.21')->assertOk();
+        $this->login(self::ADMIN_PASSWORD, '198.51.100.21')->assertRedirect('/admin');
     }
 
     public function test_zamknute_pokusy_sa_do_auditu_zapisu_raz_za_okno(): void
@@ -99,9 +116,9 @@ class AdminAuthTest extends TestCase
     {
         Cache::setDefaultDriver('database');
         $this->createAdmin();
-        $device = $this->login(self::ADMIN_PASSWORD, '198.51.100.40')->assertOk()->getCookie('__Host-gj_device')->getValue();
+        $device = $this->login(self::ADMIN_PASSWORD, '198.51.100.40')->assertRedirect('/admin')->getCookie('__Host-gj_device')->getValue();
         DB::table('login_attempts')->insert(array_map(
-            fn ($i) => ['ip_hash' => "flood-{$i}", 'success' => false, 'created_at' => now()],
+            fn ($i) => ['id' => sprintf('00000000-0000-0000-0000-%012d', $i), 'ip_hash' => "flood-{$i}", 'success' => false, 'created_at' => now()],
             range(1, 60),
         ));
 
@@ -110,63 +127,50 @@ class AdminAuthTest extends TestCase
         $this->login('zle', '198.51.100.41')->assertStatus(429)->assertHeader('Retry-After');
         $this->assertLessThan(2.0, microtime(true) - $started);
 
-        $this->login(self::ADMIN_PASSWORD, '198.51.100.42')->assertOk();
+        $this->login(self::ADMIN_PASSWORD, '198.51.100.42')->assertRedirect('/admin');
 
-        $this->login(self::ADMIN_PASSWORD, '198.51.100.43', ['__Host-gj_device' => $device])->assertOk();
+        $this->login(self::ADMIN_PASSWORD, '198.51.100.43', ['__Host-gj_device' => $device])->assertRedirect('/admin');
     }
 
-    public function test_csrf_cookie_ma_limit_a_odmietnutie_nezapise_session(): void
-    {
-        for ($i = 0; $i < 30; $i++) {
-            $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.60'])->get('/sanctum/csrf-cookie')->assertNoContent();
-        }
-        $rows = DB::table('sessions')->count();
-        $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.60'])->get('/sanctum/csrf-cookie')->assertStatus(429);
-        $this->assertSame($rows, DB::table('sessions')->count());
-        $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.61'])->get('/sanctum/csrf-cookie')->assertNoContent();
-    }
-
-    public function test_admin_api_ma_limit_pred_session_a_ipv6_po_64(): void
+    public function test_admin_ma_limit_pred_session_a_ipv6_po_64(): void
     {
         for ($i = 0; $i < 120; $i++) {
-            $this->fromSite()->withServerVariables(['REMOTE_ADDR' => '2001:db8:5:5::'.dechex($i + 1)])->getJson('/api/admin/me')->assertUnauthorized();
+            $this->fresh('2001:db8:5:5::'.dechex($i + 1))->get('/admin/login')->assertOk();
         }
         $rows = DB::table('sessions')->count();
-        $this->fromSite()->withServerVariables(['REMOTE_ADDR' => '2001:db8:5:5::ffff'])->getJson('/api/admin/me')->assertStatus(429);
+        $this->fresh('2001:db8:5:5::ffff')->get('/admin/login')->assertStatus(429)->assertHeader('Retry-After');
         $this->assertSame($rows, DB::table('sessions')->count());
-        $this->fromSite()->withServerVariables(['REMOTE_ADDR' => '2001:db8:5:6::1'])->getJson('/api/admin/me')->assertUnauthorized();
+        $this->fresh('2001:db8:5:6::1')->get('/admin/login')->assertOk();
     }
 
-    public function test_zapamatane_zariadenie_ma_vlastny_limit_api(): void
+    public function test_zapamatane_zariadenie_ma_vlastny_limit(): void
     {
         $this->createAdmin();
-        $device = $this->login(self::ADMIN_PASSWORD, '198.51.100.70')->assertOk()->getCookie('__Host-gj_device')->getValue();
+        $device = $this->login(self::ADMIN_PASSWORD, '198.51.100.70')->assertRedirect('/admin')->getCookie('__Host-gj_device')->getValue();
         for ($i = 0; $i < 120; $i++) {
-            $this->fromSite()->withServerVariables(['REMOTE_ADDR' => '198.51.100.70'])->getJson('/api/admin/me');
+            $this->fresh('198.51.100.70')->get('/admin/login');
         }
-        $this->fromSite()->withServerVariables(['REMOTE_ADDR' => '198.51.100.70'])->getJson('/api/admin/me')->assertStatus(429);
-        $this->login(self::ADMIN_PASSWORD, '198.51.100.70', ['__Host-gj_device' => $device])->assertOk();
-        $this->fromSite()->withServerVariables(['REMOTE_ADDR' => '198.51.100.70'])
+        $this->fresh('198.51.100.70')->get('/admin/login')->assertStatus(429);
+        $this->login(self::ADMIN_PASSWORD, '198.51.100.70', ['__Host-gj_device' => $device])->assertRedirect('/admin');
+        $this->fresh('198.51.100.70')
             ->withUnencryptedCookies(['__Host-gj_device' => str_repeat('b', 32)])
-            ->getJson('/api/admin/me')->assertStatus(429);
+            ->get('/admin/login')->assertStatus(429);
     }
 
     public function test_zapamatane_zariadenie_nezamkne_utocnik_z_rovnakej_ip(): void
     {
         $this->createAdmin();
-        $device = $this->login(self::ADMIN_PASSWORD, '198.51.100.30')->assertOk()->getCookie('__Host-gj_device')->getValue();
+        $device = $this->login(self::ADMIN_PASSWORD, '198.51.100.30')->assertRedirect('/admin')->getCookie('__Host-gj_device')->getValue();
         $this->assertMatchesRegularExpression('/^[a-f0-9]{32}$/', $device);
 
         for ($i = 0; $i < 6; $i++) {
             $this->login('zle', '198.51.100.30');
         }
         $this->login(self::ADMIN_PASSWORD, '198.51.100.30')->assertStatus(422);
-        $this->login(self::ADMIN_PASSWORD, '198.51.100.30', ['__Host-gj_device' => $device])->assertOk();
-        $this->app['auth']->forgetGuards();
-        $this->app['session']->forgetDrivers();
-        $this->fromSite()->withCredentials()->withServerVariables(['REMOTE_ADDR' => '198.51.100.30'])
+        $this->login(self::ADMIN_PASSWORD, '198.51.100.30', ['__Host-gj_device' => $device])->assertRedirect('/admin');
+        $this->fresh('198.51.100.30')
             ->withUnencryptedCookies(['__Host-gj_device' => str_repeat('a', 32)])
-            ->postJson('/api/admin/login', ['email' => 'org@example.com', 'password' => self::ADMIN_PASSWORD])
+            ->post('/admin/login', ['email' => 'org@example.com', 'password' => self::ADMIN_PASSWORD])
             ->assertStatus(422);
     }
 
@@ -179,7 +183,7 @@ class AdminAuthTest extends TestCase
         }
 
         $this->actingAsAdmin($user);
-        $this->postJson('/api/admin/logout')->assertOk();
+        $this->post('/admin/logout')->assertRedirect('/admin/login');
         $this->assertSame(0, DB::table('sessions')->where('user_id', $user->id)->count());
         $this->assertSame(1, DB::table('sessions')->where('user_id', $other->id)->count());
         $this->assertDatabaseHas('admin_audit', ['action' => 'logout', 'user_id' => $user->id]);
@@ -193,7 +197,7 @@ class AdminAuthTest extends TestCase
             ->expectsQuestion('Heslo znova', $pw)
             ->assertExitCode(0);
         $this->assertDatabaseHas('users', ['email' => 'nova@example.com', 'name' => 'Nová']);
-        $this->login($pw, email: 'nova@example.com')->assertOk();
+        $this->login($pw, email: 'nova@example.com')->assertRedirect('/admin');
 
         $this->artisan('admin:create', ['email' => 'kratke@example.com'])
             ->expectsQuestion('Heslo (aspoň 12 znakov)', 'kratke')

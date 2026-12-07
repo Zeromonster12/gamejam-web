@@ -1,22 +1,31 @@
-import { Suspense } from "react";
-import { connection } from "next/server";
+"use client";
+
+import { useEffect, useState } from "react";
 import { EVENT } from "@/lib/event";
-import { getRegistrationState, type RegistrationState } from "@/lib/api-server";
+import { fetchRegistrationState, type RegistrationState } from "@/lib/registration-api";
 import { PixelWindow } from "@/components/PixelWindow";
 import { Reveal } from "@/components/Reveal";
 import { RegistrationForm } from "./RegistrationForm";
 
-async function RegistrationGate() {
-  await connection();
-  let state: RegistrationState;
-  try {
-    state = await getRegistrationState();
-  } catch {
-    console.error("[registration] API unavailable");
-    return <Unavailable />;
-  }
-  if (!state.open || !state.formToken) return <Closed />;
-  return <RegistrationForm formToken={state.formToken} />;
+type GateState = { status: "loading" } | { status: "error" } | { status: "ready"; state: RegistrationState };
+
+function RegistrationGate() {
+  const [gate, setGate] = useState<GateState>({ status: "loading" });
+
+  useEffect(() => {
+    let active = true;
+    fetchRegistrationState()
+      .then((state) => active && setGate({ status: "ready", state }))
+      .catch(() => active && setGate({ status: "error" }));
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (gate.status === "loading") return <Loading />;
+  if (gate.status === "error") return <Unavailable />;
+  if (!gate.state.open || !gate.state.formToken) return <Closed />;
+  return <RegistrationForm formToken={gate.state.formToken} />;
 }
 
 function Unavailable() {
@@ -78,9 +87,7 @@ export function RegistrationSection() {
   return (
     <section id="registracia" className="registration" aria-label="Registrácia" tabIndex={-1}>
       <Reveal>
-        <Suspense fallback={<Loading />}>
-          <RegistrationGate />
-        </Suspense>
+        <RegistrationGate />
       </Reveal>
     </section>
   );

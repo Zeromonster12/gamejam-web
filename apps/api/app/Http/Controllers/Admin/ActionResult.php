@@ -6,7 +6,7 @@ use App\Support\Audit;
 use App\Support\ClientIp;
 use App\Support\ErrorCode;
 use Closure;
-use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -16,30 +16,35 @@ trait ActionResult
 {
     private const CONTROL_CHARS = '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/';
 
-    private const SINGLE_LINE_FORBIDDEN ='/[\x00-\x1F\x7F\x{2028}\x{2029}]/u';
+    private const SINGLE_LINE_FORBIDDEN = '/[\x00-\x1F\x7F\x{2028}\x{2029}]/u';
 
-    protected function act(Request $request, string $action, Closure $handler): JsonResponse
+    protected function act(Request $request, string $action, Closure $handler, ?string $anchor = null): RedirectResponse
     {
         try {
-            [$ok, $message] = DB::transaction($handler);
+            $result = DB::transaction($handler);
         } catch (Throwable $e) {
             if (ErrorCode::uniqueViolation($e)) {
-                return $this->result(false, 'Tím s týmto názvom už existuje.');
+                return $this->result(false, 'Tím s týmto názvom už existuje.', $anchor);
             }
             Log::error('[admin] action error', ['action' => $action, 'code' => ErrorCode::of($e)]);
 
-            return response()->json(['ok' => false, 'message' => 'Akcia zlyhala (chyba servera). Skús to znova.'], 500);
+            return $this->result(false, 'Akcia zlyhala (chyba servera). Skús to znova.', $anchor);
         }
+        [$ok, $message] = $result;
         if ($ok) {
             Audit::log($action, ClientIp::hashFor($request), $request->user()->id);
         }
 
-        return $this->result($ok, $message);
+        return $this->result($ok, $message, $result[2] ?? $anchor);
     }
 
-    protected function result(bool $ok, string $message): JsonResponse
+    protected function result(bool $ok, string $message, ?string $anchor = null): RedirectResponse
     {
-        return response()->json(['ok' => $ok, 'message' => $message], $ok ? 200 : 422);
+        $open = $anchor !== null && str_starts_with($anchor, 'team-') ? substr($anchor, 5) : null;
+
+        return redirect()->to('/admin'.($anchor ? "#{$anchor}" : ''))
+            ->with('flash', ['ok' => $ok, 'message' => $message])
+            ->with('open', $open);
     }
 
     protected function teamName(mixed $raw): array

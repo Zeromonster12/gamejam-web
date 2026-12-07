@@ -67,11 +67,6 @@ abstract class TestCase extends BaseTestCase
         return $this->withServerVariables(['REMOTE_ADDR' => $ip])->postJson('/api/registrations', $payload);
     }
 
-    protected function fromSite(): static
-    {
-        return $this->withHeaders(['Referer' => 'http://localhost/admin', 'Accept' => 'application/json']);
-    }
-
     protected function createAdmin(string $email = 'org@example.com', string $name = 'Organizátor'): User
     {
         return User::query()->forceCreate(['name' => $name, 'email' => $email, 'password' => self::ADMIN_PASSWORD]);
@@ -80,7 +75,7 @@ abstract class TestCase extends BaseTestCase
     protected function actingAsAdmin(?User $user = null): User
     {
         $user ??= $this->createAdmin();
-        $this->fromSite()->actingAs($user, 'web');
+        $this->actingAs($user, 'web');
 
         return $user;
     }

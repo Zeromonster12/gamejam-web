@@ -6,121 +6,125 @@ Registrácia tímov a jednotlivcov na GameJam 2027 a administrácia pre organiz�
 
 | Časť | Technológia |
 | --- | --- |
-| Frontend (`apps/web`) | Next.js 16, React 19, TypeScript, Tailwind CSS 4 |
-| Backend (`apps/api`) | Laravel 12, PHP 8.4 (FrankenPHP), Laravel Sanctum |
+| Frontend (`apps/web`) | Next.js 16 (statický export), React 19, TypeScript, Tailwind CSS 4 |
+| Backend (`apps/api`) | Laravel 12, PHP 8.4 |
 | Databáza | MariaDB 10.11 |
-| Reverse proxy | Caddy 2 (HTTPS cez Let's Encrypt) |
-| Prevádzka | Docker Compose |
+| Server | Apache s PHP (webhosting UKF) |
 
-Všetko beží na jednej doméne. Caddy posiela `/api/*` a `/sanctum/*` na Laravel, ostatné požiadavky na Next.js.
-Databáza ani backend nie sú dostupné zvonka.
+Frontend sa zostaví do statických súborov (HTML, CSS, JS), ktoré servíruje Apache. Požiadavky na `/api` a `/admin`
+posiela `.htaccess` na Laravel. Na serveri netreba Node.js.
 
-Služby v `docker-compose.yml`:
+Štruktúra na serveri:
 
-- `caddy` – reverse proxy, jediná služba s otvorenými portami (80, 443)
-- `web` – Next.js
-- `api` – Laravel API
-- `api-migrate` – databázové migrácie pri každom spustení
-- `scheduler` – pravidelné mazanie starých záznamov (každých 10 minút)
-- `db` – MariaDB
-
-## Požiadavky na server
-
-- Linux s Docker Engine 24+ a Docker Compose 2.17+
-- 2 vCPU, 2 GB RAM, 10 GB disku (Docker obrazy zaberú približne 2 GB, cache buildov rastie s každou
-  aktualizáciou a dá sa vyčistiť príkazom `docker builder prune`)
-- doména s DNS záznamom na server
-- otvorené porty 80 a 443 (TCP) a voliteľne 443 (UDP) pre HTTP/3
-- server musí mať prístup na internet (sťahovanie Docker obrazov a balíkov, certifikát Let's Encrypt)
-
-## Nasadenie
-
-```bash
-git clone https://github.com/Zeromonster12/gamejam-web.git
-cd gamejam-web
-cp .env.example .env
-chmod 600 .env
+```
+~/web/                      verejné súbory (statický web, .htaccess, laravel.php)
+~/private/gamejam/.env      nastavenia a heslá
+~/private/gamejam/current   aktuálna verzia Laravelu (odkaz do releases/)
+~/private/gamejam/releases  posledné 3 nasadené verzie
+~/private/gamejam/storage   logy a cache
 ```
 
-Vyplň `.env`:
+## Prvé nasadenie
+
+Na serveri vytvor `~/private/gamejam/.env` podľa vzoru `deploy/api.env.example`:
+
+```bash
+mkdir -p ~/private/gamejam && chmod 700 ~/private/gamejam
+nano ~/private/gamejam/.env
+chmod 600 ~/private/gamejam/.env
+```
 
 | Premenná | Hodnota |
 | --- | --- |
-| `SITE_ADDRESS` | doména, napr. `gamejam.ukf.sk` |
-| `SITE_URL` | `https://gamejam.ukf.sk` |
-| `DB_PASSWORD` | `openssl rand -hex 24` |
-| `APP_DB_PASSWORD` | `openssl rand -hex 24` (iné ako predchádzajúce) |
-| `API_APP_KEY` | `echo "base64:$(openssl rand -base64 32)"` |
-| `IP_HASH_SECRET` | `openssl rand -base64 48` |
-| `FORM_TOKEN_SECRET` | `openssl rand -base64 48` |
-| `SESSION_SECURE_COOKIE` | `true` |
+| `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` | prístup k databáze od správcu hostingu |
+| `APP_KEY` | `echo "base64:$(openssl rand -base64 32)"` |
+| `IP_HASH_SECRET` | `openssl rand -hex 32` |
+| `FORM_TOKEN_SECRET` | `openssl rand -hex 32` |
 | `REGISTRATION_OPEN` | `true`, po uzavretí registrácie `false` |
 
-Heslá a kľúče vygeneruj raz a nemeň ich. `DB_PASSWORD` a `APP_DB_PASSWORD` sa do databázy zapíšu len pri
-prvom spustení, neskoršia zmena v `.env` by API odpojila od databázy. Zmena `API_APP_KEY` odhlási všetkých
-organizátorov a zmena `IP_HASH_SECRET` vynuluje limity pokusov.
+Kľúče vygeneruj raz a nemeň ich. Zmena `APP_KEY` odhlási všetkých organizátorov a zmena `IP_HASH_SECRET` vynuluje
+limity pokusov.
 
-Pred prvým spustením vyplň v `apps/web/src/lib/gamejam.json`:
+Pred prvým nasadením vyplň v `apps/web/src/lib/gamejam.json`:
 
 - `contactEmail` – kontakt na organizátorov (zobrazuje sa na webe a v e-mailoch),
 - `dataController` – prevádzkovateľ osobných údajov (názov, adresa, IČO).
 
-Zmeny v `gamejam.json` a `legal.json` commitni do repozitára, nie iba na serveri, inak `git pull` pri aktualizácii
-skončí konfliktom.
+## Nasadenie novej verzie
 
-Spustenie:
-
-```bash
-docker compose up -d --build
-docker compose ps
-curl https://gamejam.ukf.sk/api/health
-```
-
-Prvý build trvá niekoľko minút. Služba `api-migrate` po vytvorení tabuliek skončí so stavom `exited (0)`, to je
-v poriadku. Ostatné služby majú byť `running` (`healthy`). Pri probléme pomôže `docker compose logs -f api web caddy`.
-
-Vytvorenie účtu organizátora (heslo sa zadáva interaktívne, minimálne 12 znakov):
+Na svojom počítači (Git Bash, Node.js 22, SSH) v priečinku repozitára:
 
 ```bash
-docker compose exec api php artisan admin:create meno@ukf.sk --name="Meno Priezvisko"
-docker compose exec api php artisan admin:list
-docker compose exec api php artisan admin:delete meno@ukf.sk
+bash deploy/deploy.sh
 ```
 
-Administrácia je na `https://<doména>/admin`.
+Skript zostaví web, zabalí commitnutý stav (necommitnuté zmeny odmietne), nahrá ho na server a tam nainštaluje
+balíky, spustí migrácie databázy, prepne na novú verziu a nastaví cron na mazanie starých záznamov. Heslo k SSH
+sa zadáva dvakrát. Server a používateľa možno zadať aj cez `DEPLOY_SERVER` a `DEPLOY_USER`.
 
-## Aktualizácia a zmeny nastavení
+Ručne (bez skriptu, napr. cez FileZillu):
 
-Nová verzia kódu (migrácie databázy sa spustia automaticky):
+1. Web: `npm run build` v `apps/web`, na serveri zmazať `~/web/_next` a nahrať obsah `apps/web/out/` (aj `.htaccess`)
+   do `~/web/`.
+2. Laravel: nahrať z `apps/api` priečinky `app`, `bootstrap`, `config`, `database`, `public`, `resources`, `routes`
+   a súbory `artisan`, `composer.json`, `composer.lock` do `~/private/gamejam/current/`. Súbory, ktoré sa
+   v repozitári zmazali, treba zmazať aj na serveri.
+3. Na serveri:
 
 ```bash
-git pull
-docker compose up -d --build
+cd ~/private/gamejam/current
+rm -f bootstrap/cache/*.php
+composer install --no-dev --optimize-autoloader --no-interaction
+php artisan migrate --force
+php artisan config:cache && php artisan route:cache && php artisan view:cache
 ```
 
-Zmena v `.env` (napr. uzavretie registrácie cez `REGISTRATION_OPEN=false`) sa prejaví po:
+Kontrola po nasadení:
 
 ```bash
-docker compose up -d
+curl https://gamejam.sk/api/health
 ```
 
-Príkaz `docker compose down -v` nepoužívaj, pokiaľ nechceš nenávratne zmazať databázu.
+Účty organizátorov (na serveri, heslo sa zadáva interaktívne, minimálne 12 znakov):
+
+```bash
+cd ~/private/gamejam/current
+php artisan admin:create meno@ukf.sk --name="Meno Priezvisko"
+php artisan admin:list
+php artisan admin:delete meno@ukf.sk
+```
+
+Administrácia je na `https://gamejam.sk/admin`.
+
+## Zmena nastavení
+
+Po úprave `~/private/gamejam/.env` (napr. uzavretie registrácie cez `REGISTRATION_OPEN=false`):
+
+```bash
+cd ~/private/gamejam/current && php artisan config:cache
+```
+
+Návrat na predchádzajúcu verziu (`ls ~/private/gamejam/releases` ukáže dostupné verzie):
+
+```bash
+cd ~/private/gamejam
+ln -sfn "$PWD/releases/VERZIA/api" current
+cp -R releases/VERZIA/web/. ~/web/
+```
 
 ## Zálohy
 
-Zálohy ukladaj mimo priečinka s repozitárom (príkazy spúšťaj v priečinku s `docker-compose.yml`):
+Zálohy ukladaj do `~/private`, nikdy nie do `~/web`:
 
 ```bash
-mkdir -p ~/gamejam-zalohy && chmod 700 ~/gamejam-zalohy
-docker compose exec -T db sh -c 'mariadb-dump -ugamejam -p"$MARIADB_PASSWORD" --single-transaction gamejam' | gzip > ~/gamejam-zalohy/zaloha-$(date +%F).sql.gz
+mkdir -p ~/private/zalohy && chmod 700 ~/private/zalohy
+mariadb-dump --single-transaction -u POUZIVATEL -p DATABAZA | gzip > ~/private/zalohy/zaloha-$(date +%F).sql.gz
 ```
 
 Obnova zo zálohy (nahradí celú databázu obsahom zálohy):
 
 ```bash
-docker compose stop api scheduler
-gunzip -c ~/gamejam-zalohy/zaloha-DATUM.sql.gz | docker compose exec -T db sh -c 'mariadb -ugamejam -p"$MARIADB_PASSWORD" gamejam'
-docker compose up -d
+gunzip -c ~/private/zalohy/zaloha-DATUM.sql.gz | mariadb -u POUZIVATEL -p DATABAZA
 ```
 
 Zálohy obsahujú osobné údaje a heslá organizátorov v zahashovanej podobe. Po skončení podujatia ich treba zmazať.
@@ -129,8 +133,7 @@ Zálohy obsahujú osobné údaje a heslá organizátorov v zahashovanej podobe. 
 
 1. Stiahni potrebné exporty a v administrácii vymaž všetky dáta (sekcia Danger zone), najneskôr v lehote
    uvedenej v administrácii.
-2. Zmaž zálohy v `~/gamejam-zalohy`.
-3. Ak sa web už nebude používať, zastav ho a zmaž aj databázu: `docker compose down -v`.
+2. Zmaž zálohy v `~/private/zalohy`.
 
 ## Voliteľné nastavenia
 
@@ -149,21 +152,11 @@ MAIL_FROM_ADDRESS=gamejam@ukf.sk
 Spojenie so SMTP serverom musí byť šifrované (STARTTLS na porte 587 alebo TLS na porte 465).
 Ak server šifrovanie nepodporuje, e-mail sa neodošle.
 
-Ak pred serverom stojí ďalší reverse proxy, nastav jeho adresu do `CADDY_TRUSTED_PROXIES` (napr. `10.1.2.3/32`).
-Ak TLS ukončuje tento proxy, nastav `SITE_ADDRESS=:80`.
-
 Limity registrácie a prihlásenia sa počítajú podľa IP adresy návštevníka. Po nasadení over, že sa do aplikácie
-dostáva skutočná IP: prihlás sa do administrácie z dvoch rôznych sietí cez IPv4 a z dvoch cez IPv6 (ak má doména
-AAAA záznam). V audite v administrácii musia byť pri prihláseniach rôzne odtlačky IP. Ak sú rovnaké, server vidí
-namiesto návštevníkov adresu proxy alebo Dockeru. Pri IPv6 sa to stáva, keď Docker preposiela IPv6 spojenia
-cez svoju IPv4 sieť. Vtedy:
-
-- ak je pred serverom fakultná proxy, nastav jej adresu do `CADDY_TRUSTED_PROXIES`,
-- ak ide o IPv6, odstráň AAAA záznam domény, alebo zapni IPv6 v Dockeri (`"ipv6": true` a `"ip6tables": true`
-  v `/etc/docker/daemon.json` a `enable_ipv6: true` pre sieť v `docker-compose.yml`),
-- ak sa to inak vyriešiť nedá, nastav `SHARED_CLIENT_RANGES` na rozsah, z ktorého prichádzajú všetci
-  (napr. `172.16.0.0/12`). Pre tieto adresy platia voľnejšie limity a prihlásenie sa po neúspešných pokusoch
-  iba spomalí.
+dostáva skutočná IP: prihlás sa do administrácie z dvoch rôznych sietí. V audite v administrácii musia byť pri
+prihláseniach rôzne odtlačky IP. Ak sú rovnaké, pred serverom stojí proxy. Vtedy jej adresu nastav do
+`TRUSTED_PROXIES`, alebo nastav `SHARED_CLIENT_RANGES` na rozsah, z ktorého prichádzajú všetci. Pre tieto adresy
+platia voľnejšie limity a prihlásenie sa po neúspešných pokusoch iba spomalí.
 
 `SHARED_CLIENT_RANGES` použi aj pre siete, za ktorými je veľa ľudí pod jednou adresou (napr. školská sieť).
 
@@ -176,9 +169,19 @@ cez svoju IPv4 sieť. Vtedy:
 - Texty súhlasov, informácie o spracúvaní údajov a texty o údajoch v potvrdzovacom e-maile sú v
   `apps/web/src/lib/legal.json`. Pri zmene textu súhlasu alebo informácií o spracúvaní treba zvýšiť `version`
   (ukladá sa ku každej registrácii); test `RulesContractTest` na to upozorní.
-- Oba súbory používa web aj API, po zmene stačí `docker compose up -d --build`.
+- Oba súbory používa web aj API, po zmene treba nasadiť novú verziu.
 
-## Testy
+## Lokálny vývoj a testy
+
+Lokálne beží celá aplikácia v Dockeri (Apache so statickým webom, Laravel, MariaDB, Caddy):
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+docker compose exec api php artisan admin:create meno@ukf.sk --name="Meno Priezvisko"
+```
+
+Web je na `http://localhost`. Testy:
 
 ```bash
 docker compose --profile test run --rm api-test

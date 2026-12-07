@@ -24,46 +24,29 @@ test("bezpečnostné hlavičky – verejná stránka", async ({ request }) => {
   expect(csp).not.toContain("unsafe-eval");
 });
 
-test("bezpečnostné hlavičky – admin (nonce CSP, no-store, noindex)", async ({ request }) => {
-  const res = await request.get("/admin/login");
-  expect(res.status()).toBe(200);
-  const h = res.headers();
-  const csp = common(h);
-  expect(csp).toMatch(/script-src 'self' 'nonce-[A-Za-z0-9+/=]+'/);
-  expect(csp).not.toContain("'unsafe-inline' 'nonce");
-  expect(csp).not.toMatch(/script-src[^;]*unsafe-inline/);
-  expect(h["cache-control"]).toContain("no-store");
-  expect(h["x-robots-tag"]).toContain("noindex");
-  const res2 = await request.get("/admin/login");
-  expect(res2.headers()["content-security-policy"]).not.toBe(csp);
-});
-
-test("aj prefetch požiadavky na /admin majú CSP, no-store a auth redirect", async ({ request }) => {
-  const variants: Record<string, string>[] = [{ purpose: "prefetch" }, { "next-router-prefetch": "1" }, { "sec-purpose": "prefetch" }];
-  for (const headers of variants) {
-    const res = await request.get("/admin/login", { headers });
-    const h = res.headers();
-    expect(h["content-security-policy"], JSON.stringify(headers)).toMatch(/script-src 'self' 'nonce-/);
-    expect(h["cache-control"]).toContain("no-store");
-    expect(h["x-robots-tag"]).toContain("noindex");
-    const adm = await request.get("/admin", { headers, maxRedirects: 0 });
-    expect(adm.status()).toBe(307);
-    expect(adm.headers()["location"]).toMatch(/\/admin\/login$/);
-  }
-});
-
 test("robots.txt zakazuje /admin", async ({ request }) => {
   const txt = await (await request.get("/robots.txt")).text();
   expect(txt).toMatch(/Disallow: \/admin/);
 });
 
-test("prehliadač nehlási CSP porušenia na / ani /admin/login", async ({ browser }) => {
+test("statické súbory: 404, skryté súbory a cache", async ({ request }) => {
+  const missing = await request.get("/neexistuje");
+  expect(missing.status()).toBe(404);
+  expect(await missing.text()).toContain("</html>");
+  expect((await request.get("/.htaccess")).status()).toBe(403);
+  expect((await request.get("/")).headers()["cache-control"]).toBe("no-cache");
+  const html = await (await request.get("/")).text();
+  const chunk = html.match(/\/_next\/static\/[^"]+\.js/)?.[0];
+  expect(chunk).toBeTruthy();
+  expect((await request.get(chunk!)).headers()["cache-control"]).toContain("immutable");
+});
+
+test("prehliadač nehlási CSP porušenia na /", async ({ browser }) => {
   const ctx = await newContext(browser);
   const page = await ctx.newPage();
   const problems = watchConsole(page);
   await page.goto("/", { waitUntil: "networkidle" });
-  await page.goto("/admin/login", { waitUntil: "networkidle" });
-  await expect(page.getByRole("button", { name: "Prihlásiť" })).toBeEnabled();
+  await expect(page.locator("#f-leader-firstName")).toBeVisible();
   expect(await page.evaluate(() => typeof (window as unknown as { next?: unknown }).next)).toBe("object");
   expect(problems).toEqual([]);
   await ctx.close();

@@ -43,6 +43,7 @@ services:
       APP_KEY: ${API_APP_KEY:?Nastav API_APP_KEY v .env (README.md)}
       APP_URL: ${SITE_URL:-http://localhost}
       LOG_CHANNEL: stderr
+      VIEW_COMPILED_PATH: /app/storage/framework/views
       DB_CONNECTION: mariadb
       DB_HOST: db
       DB_PORT: "3306"
@@ -113,20 +114,15 @@ services:
       disable: true
 
   web:
-    build: ./apps/web
+    build:
+      context: ./apps/web
+      args:
+        SITE_URL: ${SITE_URL:-http://localhost}
     image: gamejam-web:latest
     restart: unless-stopped
-    depends_on:
-      - api
-    environment:
-      NODE_ENV: production
-      SITE_URL: ${SITE_URL:-http://localhost}
-      API_INTERNAL_URL: http://api:8000
-      ADMIN_SESSION_COOKIE: __Host-gj_session
     <<: *hardening
     tmpfs:
-      - /tmp:size=64m
-      - /app/.next/cache:uid=1001,gid=1001,size=128m
+      - /tmp:size=16m
 
   caddy:
     image: caddy:2-alpine

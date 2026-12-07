@@ -1,32 +1,35 @@
 # syntax=docker/dockerfile:1
 
-FROM node:22-alpine AS base
-RUN apk add --no-cache libc6-compat
+FROM node:22-alpine AS builder
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
-
-FROM base AS deps
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
-
-FROM base AS builder
-COPY --from=deps /app/node_modules ./node_modules
 COPY . .
+ARG SITE_URL=http://localhost
+ENV SITE_URL=$SITE_URL
 RUN npm run build
 
-FROM base AS runner
-ENV NODE_ENV=production \
-    PORT=3000 \
-    HOSTNAME=0.0.0.0
-RUN addgroup -S -g 1001 nodejs && adduser -S -u 1001 -G nodejs nextjs
-
-COPY --from=builder /app/.next/standalone ./
-COPY --from=builder /app/.next/static ./.next/static
-COPY --from=builder /app/public ./public
-RUN mkdir -p .next/cache && chown -R nextjs:nodejs .next/cache
-
-USER nextjs
+FROM httpd:2.4-alpine AS runner
+RUN sed -i \
+      -e 's/^Listen 80$/Listen 3000/' \
+      -e 's/^#\(LoadModule rewrite_module\)/\1/' \
+      -e 's/^#\(LoadModule headers_module\)/\1/' \
+      -e 's/^#\(LoadModule deflate_module\)/\1/' \
+      -e 's/^ServerTokens .*/ServerTokens Prod/' \
+      conf/httpd.conf \
+ && printf '%s\n' \
+      'ServerName localhost' \
+      'ServerTokens Prod' \
+      'ServerSignature Off' \
+      'PidFile /tmp/httpd.pid' \
+      '<Directory "/usr/local/apache2/htdocs">' \
+      '  AllowOverride All' \
+      '  Require all granted' \
+      '</Directory>' >> conf/httpd.conf \
+ && rm -rf htdocs/*
+COPY --from=builder --chown=root:root /app/out/ htdocs/
+USER www-data
 EXPOSE 3000
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/robots.txt').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
-CMD ["node", "server.js"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:3000/robots.txt >/dev/null || exit 1

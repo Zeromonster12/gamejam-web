@@ -7,7 +7,7 @@ import { EVENT } from "@/lib/event";
 const description = `Tímy študentov. 24 hodín. Jedna hra. Zaregistruj svoj tím na ${EVENT.name} – ${EVENT.dateLabel}, ${EVENT.venue}, ${EVENT.venueCity}. Hlavná výhra ${EVENT.prizes.main} ${EVENT.currency}.`;
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.SITE_URL ?? "https://gamejam.ukf.sk"),
+  metadataBase: new URL(process.env.SITE_URL ?? "https://gamejam.sk"),
   title: `${EVENT.name} – registrácia`,
   description,
   openGraph: {

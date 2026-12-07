@@ -17,7 +17,8 @@
 			header_up X-Forwarded-For {client_ip}
 		}
 	}
-	handle /sanctum/* {
+	@admin path /admin /admin/*
+	handle @admin {
 		reverse_proxy api:8000 {
 			header_up X-Forwarded-For {client_ip}
 		}

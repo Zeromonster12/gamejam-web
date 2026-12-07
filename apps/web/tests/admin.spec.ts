@@ -1,21 +1,31 @@
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import type { APIRequestContext } from "@playwright/test";
-import { ADMIN_EMAIL, ADMIN_PASSWORD, freshIp, fromSite, ipFingerprint, login, loginError, newContext, person, register, soloPayload, teamPayload, uid, watchConsole } from "./helpers";
+import { expect, test, type APIRequestContext, type BrowserContext, type Page } from "@playwright/test";
+import {
+  ADMIN_EMAIL,
+  ADMIN_PASSWORD,
+  csrfToken,
+  flash,
+  freshIp,
+  ipFingerprint,
+  login,
+  loginError,
+  newContext,
+  person,
+  register,
+  soloPayload,
+  teamPayload,
+  uid,
+  watchConsole,
+} from "./helpers";
 
 async function loginReplayer(request: APIRequestContext, password: string) {
-  await request.get("/sanctum/csrf-cookie", { headers: fromSite });
-  const xsrf = decodeURIComponent((await request.storageState()).cookies.find((c) => c.name === "XSRF-TOKEN")?.value ?? "");
-  return () =>
-    request.post("/api/admin/login", {
-      data: { email: ADMIN_EMAIL, password },
-      headers: { ...fromSite, "X-XSRF-TOKEN": xsrf },
-    });
+  const token = await csrfToken(request);
+  return () => request.post("/admin/login", { form: { _token: token, email: ADMIN_EMAIL, password }, maxRedirects: 0 });
 }
 
 test.describe.configure({ mode: "serial" });
 
 test.describe("admin – prístup bez session", () => {
-  test("/admin presmeruje na prihlásenie, /api/admin/* vráti 401", async ({ browser }) => {
+  test("/admin, prehľad aj export presmerujú na prihlásenie", async ({ browser }) => {
     const ctx = await newContext(browser);
     const page = await ctx.newPage();
     await page.goto("/admin");
@@ -23,17 +33,18 @@ test.describe("admin – prístup bez session", () => {
     await page.goto("/admin/prehlad");
     await expect(page).toHaveURL(/\/admin\/login$/);
 
-    const exp = await ctx.request.get("/api/admin/export", { headers: fromSite, maxRedirects: 0 });
-    expect(exp.status()).toBe(401);
-    expect(await exp.text()).not.toContain(";");
-    for (const url of ["/api/admin/export?type=diet", "/api/admin/overview", "/api/admin/me"]) {
-      expect((await ctx.request.get(url, { headers: fromSite })).status(), url).toBe(401);
+    for (const url of ["/admin/export", "/admin/export?type=diet"]) {
+      const res = await ctx.request.get(url, { maxRedirects: 0 });
+      expect(res.status(), url).toBe(302);
+      expect(res.headers()["location"], url).toMatch(/\/admin\/login$/);
+      expect(await res.text()).not.toContain("Priezvisko");
     }
-    expect((await ctx.request.get("/api/admin/overview", { headers: { Accept: "application/json" } })).status()).toBe(401);
+    expect((await ctx.request.get("/api/admin/overview")).status()).toBe(404);
+    expect((await ctx.request.get("/sanctum/csrf-cookie")).status()).toBe(404);
     await ctx.close();
   });
 
-  test("podvrhnutá/neplatná session cookie je odmietnutá", async ({ browser }) => {
+  test("podvrhnutá session cookie je odmietnutá", async ({ browser }) => {
     const forged = "eyJpdiI6ImZvcmdlZCIsInZhbHVlIjoiZm9yZ2VkIiwibWFjIjoiZm9yZ2VkIn0%3D";
     const ctx = await browser.newContext({
       extraHTTPHeaders: { "x-forwarded-for": freshIp(), cookie: `__Host-gj_session=${forged}` },
@@ -41,19 +52,39 @@ test.describe("admin – prístup bez session", () => {
     const page = await ctx.newPage();
     await page.goto("/admin");
     await expect(page).toHaveURL(/\/admin\/login$/);
-    const exp = await ctx.request.get("/api/admin/export", { headers: fromSite, maxRedirects: 0 });
-    expect(exp.status()).toBe(401);
+    expect((await ctx.request.get("/admin/export", { maxRedirects: 0 })).status()).toBe(302);
+    await ctx.close();
+  });
+
+  test("prihlasovacia stránka: CSP s nonce, noindex, bez cache", async ({ browser }) => {
+    const ctx = await newContext(browser);
+    const page = await ctx.newPage();
+    const problems = watchConsole(page);
+    const res = await page.goto("/admin/login");
+    const h = res!.headers();
+    expect(h["content-security-policy"]).toMatch(/script-src 'nonce-[A-Za-z0-9_-]+'/);
+    expect(h["content-security-policy"]).not.toContain("unsafe-inline");
+    expect(h["cache-control"]).toContain("no-store");
+    expect(h["x-robots-tag"]).toContain("noindex");
+    expect(h["x-frame-options"]).toBe("DENY");
+    await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
+    const font = await page.evaluate(async () => {
+      await document.fonts.ready;
+      return document.fonts.check('12px "Silkscreen"');
+    });
+    expect(font).toBe(true);
+    expect(problems).toEqual([]);
     await ctx.close();
   });
 });
 
 test.describe("admin – prihlásenie", () => {
-  test("zlé heslo → chybová hláška", async ({ browser }) => {
+  test("zlé heslo → chybová hláška, e-mail ostane vyplnený", async ({ browser }) => {
     const ctx = await newContext(browser);
     const page = await ctx.newPage();
     await login(page, "zle-heslo-0000");
     await expect(loginError(page)).toContainText("Prihlásenie zlyhalo");
-    await expect(page).toHaveURL(/\/admin\/login$/);
+    await expect(page.getByLabel("E-mail")).toHaveValue(ADMIN_EMAIL);
     await ctx.close();
   });
 
@@ -66,7 +97,6 @@ test.describe("admin – prihlásenie", () => {
     }
     await login(page, ADMIN_PASSWORD);
     await expect(loginError(page)).toContainText("Prihlásenie zlyhalo");
-    await expect(page).toHaveURL(/\/admin\/login$/);
 
     const other = await newContext(browser);
     const p2 = await other.newPage();
@@ -102,10 +132,8 @@ test.describe("admin – prihlásenie", () => {
     await att.close();
     await org.close();
   });
-});
 
-test.describe("admin – brute-force odolnosť", () => {
-  test("paralelné pokusy neprekročia limit 5 (pokus sa zapisuje pred overením hesla)", async ({ browser }) => {
+  test("paralelné pokusy neprekročia limit a audit ich zaznamená", async ({ browser }) => {
     const ip = freshIp();
     const ctx = await newContext(browser, ip);
     const page = await ctx.newPage();
@@ -120,43 +148,17 @@ test.describe("admin – brute-force odolnosť", () => {
     const ap = await admin.newPage();
     await login(ap, ADMIN_PASSWORD);
     await expect(ap).toHaveURL(/\/admin$/);
-    await expect(ap.getByTestId("audit-log")).toBeVisible();
     const fp = ipFingerprint(ip);
-    const rows = ap.getByTestId("audit-log").locator("tbody tr").filter({ hasText: fp });
+    const rows = ap.getByTestId("audit-failures").locator("tbody tr").filter({ hasText: fp });
     const fails = await rows.and(ap.locator('[data-action="login_fail"]')).count();
-    const locked = await rows.and(ap.locator('[data-action="login_fail_locked"]')).count();
     expect(fails).toBeGreaterThanOrEqual(1);
     expect(fails).toBeLessThanOrEqual(5);
-    expect(locked).toBe(1);
+    await expect(rows.and(ap.locator('[data-action="login_fail_locked"]'))).toHaveCount(1);
     await expect(ap.getByTestId("audit-actions").locator('tr[data-action^="login_fail"]')).toHaveCount(0);
     await expect(ap.getByTestId("audit-actions").locator('tr[data-action="login_ok"]').first()).toBeVisible();
     expect(Number((await ap.getByTestId("audit-failed-24h").locator("strong").textContent()) ?? 0)).toBeGreaterThanOrEqual(5);
     await admin.close();
     await ctx.close();
-  });
-
-  test("záplava zamknutých pokusov nevytlačí z auditu prihlásenia a exporty", async ({ browser }) => {
-    const admin = await newContext(browser);
-    const ap = await admin.newPage();
-    await login(ap, ADMIN_PASSWORD);
-    await expect(ap).toHaveURL(/\/admin$/);
-    expect((await ap.request.get("/api/admin/export", { headers: fromSite })).status()).toBe(200);
-
-    const ip = freshIp();
-    const att = await newContext(browser, ip);
-    const replay = await loginReplayer(att.request, "zle-heslo-flood");
-    for (let i = 0; i < 44; i++) await replay();
-
-    await ap.reload();
-    const fp = ipFingerprint(ip);
-    const failures = ap.getByTestId("audit-failures").locator("tbody tr").filter({ hasText: fp });
-    await expect(failures.and(ap.locator('[data-action="login_fail_locked"]'))).toHaveCount(1);
-    expect(await failures.and(ap.locator('[data-action="login_fail"]')).count()).toBeLessThanOrEqual(5);
-    const actions = ap.getByTestId("audit-actions");
-    await expect(actions.locator('tr[data-action="login_ok"]').first()).toBeVisible();
-    await expect(actions.locator('tr[data-action="export"]').first()).toBeVisible();
-    await att.close();
-    await admin.close();
   });
 });
 
@@ -201,7 +203,7 @@ test.describe("admin – správa registrácií", () => {
     return teamCard(name);
   };
 
-  test("prehľad a detail tímu", async () => {
+  test("dashboard: čísla, detail tímu, mladistvý", async () => {
     await expect(page.getByRole("heading", { name: "Admin panel" })).toBeVisible();
     expect(Number(await page.getByTestId("stat-unassigned").textContent())).toBeGreaterThanOrEqual(3);
     expect(Number(await page.getByTestId("stat-minors").textContent())).toBeGreaterThanOrEqual(1);
@@ -234,16 +236,20 @@ test.describe("admin – správa registrácií", () => {
     await expect(row.locator('[data-role="grafika"]')).toContainText("chýba");
 
     expect(Number(await page.getByTestId("signups-7d").textContent())).toBeGreaterThanOrEqual(5);
+    const bar = page.getByTestId("focus-chart").locator(".bar span").first();
+    expect(await bar.evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(0);
 
     await page.getByTestId("back-to-admin").click();
     await expect(page).toHaveURL(/\/admin$/);
   });
 
-  test("priradenie sólistu do existujúceho tímu", async () => {
+  test("priradenie sólistu do existujúceho tímu otvorí cieľový tím", async () => {
     const card = soloCard("Ada");
     await card.getByLabel("Priradiť do tímu").selectOption({ label: `${teamName} (2/5)` });
     await card.getByRole("button", { name: "Priradiť" }).click();
+    await expect(flash(page)).toContainText(`Hráč priradený do tímu „${teamName}“.`);
     await expect(teamCard(teamName).getByTestId("team-size")).toHaveText("3/5");
+    expect(await isOpen(teamName)).toBe(true);
     await expect(teamCard(teamName)).toContainText("Ada Sólová");
     await expect(soloCard("Ada")).toHaveCount(0);
   });
@@ -263,8 +269,7 @@ test.describe("admin – správa registrácií", () => {
     const form = page.getByTestId("create-team-form");
     await form.getByLabel("Názov nového tímu").fill(`Únos ${uid()}`);
     await form.getByRole("button", { name: "Vytvoriť tím z vybraných" }).click();
-    await expect(form.getByRole("status")).toContainText("už je v tíme");
-    await page.reload();
+    await expect(flash(page)).toContainText("už je v tíme");
     await expect(teamCard(teamName).getByTestId("team-size")).toHaveText("3/5");
     await expect(soloCard("Boris")).toHaveCount(1);
   });
@@ -276,12 +281,14 @@ test.describe("admin – správa registrácií", () => {
     const form = page.getByTestId("create-team-form");
     await form.getByLabel("Názov nového tímu").fill(newName);
     await form.getByRole("button", { name: "Vytvoriť tím z vybraných" }).click();
+    await expect(flash(page)).toContainText("vytvorený (2 hráči)");
     await expect(teamCard(newName).getByTestId("team-size")).toHaveText("2/5");
     await expect(teamCard(newName)).toContainText("vytvoril admin");
     await expect(soloCard("Boris")).toHaveCount(0);
   });
 
   test("tímy sú predvolene zbalené – rozbalenie jedného aj všetkých naraz", async () => {
+    await page.goto("/admin");
     const cards = page.getByTestId("team-card");
     expect(await cards.count()).toBeGreaterThanOrEqual(2);
     const openStates = () => cards.evaluateAll((els) => els.map((d) => (d as HTMLDetailsElement).open));
@@ -301,19 +308,32 @@ test.describe("admin – správa registrácií", () => {
     await expect.poll(openStates).not.toContain(true);
   });
 
-  test("poznámka k tímu (rozbalený tím ostane rozbalený aj po uložení)", async () => {
-    const card = await openTeam(teamName);
+  test("poznámka, premenovanie a kapitán (tím ostane rozbalený)", async () => {
+    let card = await openTeam(teamName);
     await card.getByLabel("Poznámky organizátorov").fill("Potrebujú predlžovačku <script>alert(1)</script>");
     await card.getByRole("button", { name: "Uložiť poznámku" }).click();
-    await expect(card.getByRole("status").filter({ hasText: "Poznámka uložená." })).toBeVisible();
+    await expect(flash(page)).toHaveText("Poznámka uložená.");
     expect(await isOpen(teamName)).toBe(true);
     await expect(card.getByTestId("team-summary")).toContainText("poznámka");
-    await page.reload();
-    await expect(teamCard(teamName).getByLabel("Poznámky organizátorov")).toHaveValue(/predlžovačku <script>/);
+    await expect(card.getByLabel("Poznámky organizátorov")).toHaveValue(/predlžovačku <script>/);
+
+    const member = card.getByTestId("member-card").filter({ hasText: "Ada" });
+    await member.getByRole("button", { name: "Spraviť kapitánom" }).click();
+    await expect(flash(page)).toHaveText("Kapitán tímu zmenený.");
+    await expect(teamCard(teamName).getByTestId("member-card").filter({ hasText: "Ada" })).toContainText("kapitán");
+
+    card = teamCard(teamName);
+    await card.getByLabel("Premenovať tím").fill(`${teamName} X`);
+    await card.getByRole("button", { name: "Premenovať" }).click();
+    await expect(flash(page)).toHaveText("Tím premenovaný.");
+    card = teamCard(`${teamName} X`);
+    await card.getByLabel("Premenovať tím").fill(teamName);
+    await card.getByRole("button", { name: "Premenovať" }).click();
+    await expect(teamCard(teamName)).toHaveCount(1);
   });
 
   test("CSV export: BOM, ; oddeľovač, ochrana proti formula injection", async () => {
-    const res = await page.request.get("/api/admin/export", { headers: fromSite });
+    const res = await page.request.get("/admin/export");
     expect(res.status()).toBe(200);
     expect(res.headers()["content-type"]).toContain("text/csv");
     expect(res.headers()["content-disposition"]).toMatch(/^attachment; filename="gamejam-hraci-\d{4}-\d{2}-\d{2}\.csv"$/);
@@ -332,12 +352,15 @@ test.describe("admin – správa registrácií", () => {
     expect(evil).toContain(";'-laktóza;");
     expect(evil).not.toMatch(/;[=+@-]/);
 
-    const diet = await page.request.get("/api/admin/export?type=diet", { headers: fromSite });
+    const diet = await page.request.get("/admin/export?type=diet");
     expect(diet.status()).toBe(200);
     const dietText = (await diet.body()).toString("utf8");
     expect(dietText.charCodeAt(0)).toBe(0xfeff);
     expect(dietText).toContain("'-laktóza");
     expect(dietText).not.toContain("@example.com");
+
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("export-all").click()]);
+    expect(download.suggestedFilename()).toMatch(/^gamejam-hraci-\d{4}-\d{2}-\d{2}\.csv$/);
   });
 
   test("presun hráča medzi nepriradených a zmazanie (dvojkrokové potvrdenie)", async () => {
@@ -349,7 +372,11 @@ test.describe("admin – správa registrácií", () => {
     const card = soloCard("Ada");
     await card.getByTestId("delete-person").click();
     await expect(card.getByText("Naozaj?")).toBeVisible();
+    await card.getByRole("button", { name: "Zrušiť" }).click();
+    await expect(card.getByText("Naozaj?")).toBeHidden();
+    await card.getByTestId("delete-person").click();
     await card.getByTestId("delete-person-confirm").click();
+    await expect(flash(page)).toHaveText("Hráč zmazaný.");
     await expect(soloCard("Ada")).toHaveCount(0);
   });
 
@@ -357,6 +384,7 @@ test.describe("admin – správa registrácií", () => {
     const card = await openTeam(teamName);
     await card.getByTestId("delete-team").click();
     await card.getByTestId("delete-team-confirm").click();
+    await expect(flash(page)).toHaveText("Tím zmazaný, členovia sú medzi nepriradenými.");
     await expect(teamCard(teamName)).toHaveCount(0);
     await expect(page.getByTestId("solo-card").filter({ hasText: "Janko" }).first()).toBeVisible();
   });
@@ -365,26 +393,26 @@ test.describe("admin – správa registrácií", () => {
     const form = page.getByTestId("wipe-form");
     await form.getByLabel(/Pre potvrdenie napíš/).fill("vymazat");
     await form.getByRole("button", { name: "Vymazať všetky dáta" }).click();
-    await expect(form.getByRole("status")).toContainText("VYMAZAŤ");
+    await expect(flash(page)).toContainText("VYMAZAŤ");
     const before = Number(await page.getByTestId("stat-participants").textContent());
     expect(before).toBeGreaterThan(0);
 
     const anon = await newContext(browser);
-    const a = await anon.request.post("/api/admin/wipe", { data: { confirmText: "VYMAZAŤ" }, headers: fromSite });
-    expect([401, 419]).toContain(a.status());
+    const a = await anon.request.post("/admin/wipe", { form: { confirmText: "VYMAZAŤ" }, maxRedirects: 0 });
+    expect(a.status()).toBe(302);
     await anon.close();
-    const noCsrf = await page.request.post("/api/admin/wipe", { data: { confirmText: "VYMAZAŤ" }, headers: fromSite });
-    expect(noCsrf.status()).toBe(419);
+    const noCsrf = await page.request.post("/admin/wipe", { form: { confirmText: "VYMAZAŤ" }, maxRedirects: 0 });
+    expect(noCsrf.status()).toBe(302);
 
     await page.reload();
     await expect(page.getByTestId("stat-participants")).toHaveText(String(before));
   });
 
   test("audit log zaznamenal akcie (bez osobných údajov)", async () => {
-    await page.reload();
+    await page.goto("/admin");
     const log = page.getByTestId("audit-log");
     const actions = page.getByTestId("audit-actions");
-    for (const a of ["login_ok", "export", "export_diet", "assign", "create_team", "delete_participant", "delete_team"]) {
+    for (const a of ["login_ok", "export", "export_diet", "assign", "create_team", "set_leader", "rename_team", "update_notes", "delete_participant", "delete_team"]) {
       await expect(actions.locator(`tr[data-action="${a}"]`).first(), a).toBeVisible();
     }
     await expect(actions.locator('tr[data-action^="login_fail"]')).toHaveCount(0);
@@ -394,7 +422,7 @@ test.describe("admin – správa registrácií", () => {
     expect(text).not.toContain("Ada");
   });
 
-  test("odhlásenie zneplatní aj skopírovanú session cookie (/api/admin/export → 401)", async ({ browser }) => {
+  test("odhlásenie zneplatní aj skopírovanú session cookie", async ({ browser }) => {
     const cookie = (await ctx.cookies()).find((c) => c.name === "__Host-gj_session");
     expect(cookie?.value).toBeTruthy();
     expect(cookie?.httpOnly).toBe(true);
@@ -403,19 +431,17 @@ test.describe("admin – správa registrácií", () => {
     const thief = await browser.newContext({
       extraHTTPHeaders: { "x-forwarded-for": freshIp(), cookie: `__Host-gj_session=${cookie!.value}` },
     });
-    expect((await thief.request.get("/api/admin/export", { headers: fromSite, maxRedirects: 0 })).status()).toBe(200);
+    expect((await thief.request.get("/admin/export", { maxRedirects: 0 })).status()).toBe(200);
 
     await page.goto("/admin/login");
     await expect(page).toHaveURL(/\/admin$/);
 
     await page.getByTestId("logout").click();
     await expect(page).toHaveURL(/\/admin\/login$/);
-    expect((await thief.request.get("/api/admin/export", { headers: fromSite, maxRedirects: 0 })).status()).toBe(401);
+    await expect(flash(page)).toHaveText("Si odhlásený.");
+    expect((await thief.request.get("/admin/export", { maxRedirects: 0 })).status()).toBe(302);
     const tp = await thief.newPage();
     await tp.goto("/admin");
-    await expect(tp).toHaveURL(/\/admin\/login$/);
-    await expect(tp.getByLabel("Heslo")).toBeVisible();
-    await tp.waitForTimeout(1500);
     await expect(tp).toHaveURL(/\/admin\/login$/);
     await thief.close();
   });
@@ -423,8 +449,7 @@ test.describe("admin – správa registrácií", () => {
   test("po odhlásení je admin nedostupný", async () => {
     await page.goto("/admin");
     await expect(page).toHaveURL(/\/admin\/login$/);
-    const exp = await page.request.get("/api/admin/export", { headers: fromSite, maxRedirects: 0 });
-    expect(exp.status()).toBe(401);
+    expect((await page.request.get("/admin/export", { maxRedirects: 0 })).status()).toBe(302);
   });
 });
 
@@ -437,6 +462,7 @@ test.describe("admin – vymazanie všetkých dát (beží posledné)", () => {
     const form = page.getByTestId("wipe-form");
     await form.getByLabel(/Pre potvrdenie napíš/).fill("VYMAZAŤ");
     await form.getByRole("button", { name: "Vymazať všetky dáta" }).click();
+    await expect(flash(page)).toHaveText("Všetky registračné údaje boli vymazané.");
     await expect(page.getByTestId("stat-participants")).toHaveText("0");
     await expect(page.getByTestId("stat-teams")).toHaveText("0");
     await ctx.close();

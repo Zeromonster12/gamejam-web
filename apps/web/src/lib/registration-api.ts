@@ -22,6 +22,23 @@ export async function submitRegistration(input: RegistrationInput): Promise<Regi
   }
 }
 
+export type RegistrationState = { open: boolean; formToken: string | null };
+
+export async function fetchRegistrationState(): Promise<RegistrationState> {
+  const res = await fetch("/api/registration", {
+    credentials: "omit",
+    cache: "no-store",
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) throw new Error(`registration state: HTTP ${res.status}`);
+  const body = (await res.json()) as { open?: unknown; formToken?: unknown };
+  return {
+    open: body.open === true,
+    formToken: typeof body.formToken === "string" ? body.formToken : null,
+  };
+}
+
 export async function fetchFormToken(): Promise<string | null> {
   const res = await fetch("/api/registration", { credentials: "omit", cache: "no-store" });
   if (!res.ok) return null;

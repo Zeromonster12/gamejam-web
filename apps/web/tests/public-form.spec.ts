@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
-import { login, newContext, uid, watchConsole } from "./helpers";
+import { newContext, uid, watchConsole } from "./helpers";
 
-test("verejný formulár: tím s mladistvým a alergiami → úspech → v admine", async ({ browser }) => {
+test("verejný formulár: tím s mladistvým a alergiami → úspech → sólo", async ({ browser }) => {
   const ctx = await newContext(browser);
   const page = await ctx.newPage();
   const problems = watchConsole(page);
@@ -77,16 +77,5 @@ test("verejný formulár: tím s mladistvým a alergiami → úspech → v admin
   expect(tokens[1]).toBeGreaterThan(tokens[0]);
   expect(problems, problems.join("\n")).toEqual([]);
 
-  await login(page);
-  await expect(page).toHaveURL(/\/admin$/);
-  const team = page.locator(`[data-testid="team-card"][data-team-name="${teamName}"]`);
-  await expect(team).toBeVisible();
-  await expect(team.getByTestId("team-summary")).toContainText("alergie: 1");
-  await expect(team.getByTestId("team-summary")).toContainText("<18: 1");
-  await team.getByTestId("team-summary").click();
-  await expect(team.getByText("arašidy").first()).toBeVisible();
-  await expect(team.getByText("Mama Hráčová").first()).toBeVisible();
-  await expect(page.getByTestId("solo-card").filter({ hasText: "Sólo Druhý" })).toBeVisible();
-  expect(problems, problems.join("\n")).toEqual([]);
   await ctx.close();
 });

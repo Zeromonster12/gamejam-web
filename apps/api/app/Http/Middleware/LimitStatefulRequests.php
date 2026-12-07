@@ -12,38 +12,32 @@ use Symfony\Component\HttpFoundation\Response;
 
 class LimitStatefulRequests
 {
-    private const LIMITS = [
-        'csrf' => 30,
-        'admin' => 120,
-    ];
+    private const LIMIT = 120;
 
     private const SHARED_MULTIPLIER = 10;
 
     public function handle(Request $request, Closure $next): Response
     {
-        $scope = match (true) {
-            $request->is('sanctum/csrf-cookie') => 'csrf',
-            $request->is('api/admin', 'api/admin/*') => 'admin',
-            default => null,
-        };
-        if ($scope === null) {
+        if (! $request->is('admin', 'admin/*')) {
             return $next($request);
         }
 
         $device = self::device($request);
         if ($device !== null) {
-            $limit = self::LIMITS[$scope];
-            $key = "gamejam:rate:{$scope}:".ClientIp::hash("device:{$device}");
+            $limit = self::LIMIT;
+            $key = 'gamejam:rate:admin:'.ClientIp::hash("device:{$device}");
         } else {
             $ip = ClientIp::normalize($request->ip());
-            $limit = self::LIMITS[$scope] * (ClientIp::isDistinct($ip) ? 1 : self::SHARED_MULTIPLIER);
-            $key = "gamejam:rate:{$scope}:".ClientIp::hash($ip ?? 'unknown');
+            $limit = self::LIMIT * (ClientIp::isDistinct($ip) ? 1 : self::SHARED_MULTIPLIER);
+            $key = 'gamejam:rate:admin:'.ClientIp::hash($ip ?? 'unknown');
         }
 
         if (RateLimiter::tooManyAttempts($key, $limit)) {
-            return response()
-                ->json(['ok' => false, 'message' => 'Priveľa požiadaviek. Skús to znova o chvíľu.'], 429)
-                ->header('Retry-After', (string) max(1, RateLimiter::availableIn($key)));
+            return response('Priveľa požiadaviek. Skús to znova o chvíľu.', 429, [
+                'Content-Type' => 'text/plain; charset=utf-8',
+                'Retry-After' => (string) max(1, RateLimiter::availableIn($key)),
+                'Cache-Control' => 'no-store',
+            ]);
         }
         RateLimiter::hit($key, 60);
 

@@ -9,12 +9,13 @@ use App\Support\ClientIp;
 use App\Support\ErrorCode;
 use App\Support\Housekeeping;
 use App\Support\LoginGate;
-use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
 class AuthController extends Controller
@@ -27,16 +28,18 @@ class AuthController extends Controller
 
     private const UNKNOWN_FAIL_AUDIT_SECONDS = 60;
 
-    public function login(Request $request): JsonResponse
+    public function show(): Response
     {
-        if (! $request->hasSession()) {
-            return response()->json(['ok' => false, 'message' => 'Prihlás sa cez admin stránku webu.'], 400);
-        }
+        return response()->view('admin.login');
+    }
+
+    public function login(Request $request): Response
+    {
         $email = $request->input('email');
         $password = $request->input('password');
         if (! is_string($email) || ! is_string($password) || $email === '' || $password === ''
             || strlen($email) > 254 || strlen($password) > 256) {
-            return $this->fail();
+            return $this->fail($email);
         }
 
         try {
@@ -50,14 +53,12 @@ class AuthController extends Controller
                 Log::warning('[admin] login locked');
                 Audit::oncePer('login_fail_locked', $ipHash, (int) config('gamejam.login.window_seconds'));
 
-                return $this->fail();
+                return $this->fail($email);
             }
             if ($gate['retryAfter'] > 0) {
                 Log::warning('[admin] login throttled');
 
-                return response()
-                    ->json(['ok' => false, 'message' => self::MSG_THROTTLED], 429)
-                    ->header('Retry-After', (string) $gate['retryAfter']);
+                return $this->form($email, self::MSG_THROTTLED, 429)->header('Retry-After', (string) $gate['retryAfter']);
             }
 
             $user = User::query()->whereRaw('lower(email) = ?', [mb_strtolower(trim($email))])->first();
@@ -68,7 +69,7 @@ class AuthController extends Controller
                 Log::warning('[admin] login failed');
                 $known ? Audit::log('login_fail', $ipHash) : Audit::oncePer('login_fail', $ipHash, self::UNKNOWN_FAIL_AUDIT_SECONDS);
 
-                return $this->fail();
+                return $this->fail($email);
             }
 
             LoginGate::markSuccess($gate['attemptId']);
@@ -80,17 +81,15 @@ class AuthController extends Controller
             Audit::log('login_ok', $ipHash, $user->id);
             Log::info('[admin] login ok', ['user' => $user->id]);
 
-            return response()
-                ->json(['ok' => true, 'user' => $this->userPayload($user)])
-                ->withCookie(LoginGate::deviceCookie($request));
+            return redirect()->to('/admin')->withCookie(LoginGate::deviceCookie($request));
         } catch (Throwable $e) {
             Log::error('[admin] login error', ['code' => ErrorCode::of($e)]);
 
-            return response()->json(['ok' => false, 'message' => self::MSG_ERROR], 500);
+            return $this->form($email, self::MSG_ERROR, 500);
         }
     }
 
-    public function logout(Request $request): JsonResponse
+    public function logout(Request $request): RedirectResponse
     {
         $user = $request->user();
         if ($user) {
@@ -104,23 +103,20 @@ class AuthController extends Controller
         Auth::guard('web')->logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
-        Auth::forgetGuards();
 
-        return response()->json(['ok' => true]);
+        return redirect()->to('/admin/login')->with('flash', ['ok' => true, 'message' => 'Si odhlásený.']);
     }
 
-    public function me(Request $request): JsonResponse
+    private function fail(mixed $email): Response
     {
-        return response()->json(['user' => $this->userPayload($request->user())]);
+        return $this->form($email, self::MSG_FAILED, 422);
     }
 
-    private function fail(): JsonResponse
+    private function form(mixed $email, string $message, int $status): Response
     {
-        return response()->json(['ok' => false, 'message' => self::MSG_FAILED], 422);
-    }
-
-    private function userPayload(User $user): array
-    {
-        return ['id' => $user->id, 'name' => $user->name, 'email' => $user->email];
+        return response()->view('admin.login', [
+            'email' => is_string($email) ? mb_substr($email, 0, 254) : '',
+            'error' => $message,
+        ], $status);
     }
 }

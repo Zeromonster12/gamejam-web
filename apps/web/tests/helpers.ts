@@ -93,25 +93,24 @@ export async function register(target: Page | APIRequestContext, payload: Person
   return (await res.json()) as Result;
 }
 
-export const fromSite = { Referer: `${E2E_BASE_URL}/admin`, Accept: "application/json" };
-
 export async function login(page: Page, password = ADMIN_PASSWORD, email = ADMIN_EMAIL) {
   if (!page.url().endsWith("/admin/login")) await page.goto("/admin/login");
   await page.getByLabel("E-mail").fill(email);
   await page.getByLabel("Heslo").fill(password);
   await Promise.all([
-    page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/admin/login"),
+    page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/admin/login"),
     page.getByRole("button", { name: "Prihlásiť" }).click(),
   ]);
+  await page.waitForLoadState("domcontentloaded");
 }
 
-export const loginError = (page: Page) => page.locator("#login-error");
+export const loginError = (page: Page) => page.getByTestId("login-error");
 
-export async function apiLogin(request: APIRequestContext, password = ADMIN_PASSWORD, email = ADMIN_EMAIL) {
-  await request.get("/sanctum/csrf-cookie", { headers: fromSite });
-  const state = await request.storageState();
-  const xsrf = decodeURIComponent(state.cookies.find((c) => c.name === "XSRF-TOKEN")?.value ?? "");
-  return request.post("/api/admin/login", { data: { email, password }, headers: { ...fromSite, "X-XSRF-TOKEN": xsrf } });
+export const flash = (page: Page) => page.getByTestId("flash");
+
+export async function csrfToken(request: APIRequestContext, path = "/admin/login"): Promise<string> {
+  const html = await (await request.get(path)).text();
+  return html.match(/name="_token" value="([^"]+)"/)?.[1] ?? "";
 }
 
 export { expect };
