@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Support\ClientIp;
+use App\Support\DbLock;
 use App\Support\ErrorCode;
 use App\Support\FormToken;
 use App\Support\Housekeeping;
@@ -13,6 +14,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
 
@@ -118,9 +120,7 @@ class RegistrationController extends Controller
         $hasAllergies = (bool) array_filter($people, fn ($p) => (bool) $p['person']['allergies']);
 
         try {
-            $result = DB::transaction(function () use ($data, $people, $emails, $hasAllergies, $ipHash, $successLimit) {
-                DB::select('select pg_advisory_xact_lock(hashtext(?))', [$ipHash]);
-
+            $result = DbLock::transaction("register:{$ipHash}", function () use ($data, $people, $emails, $hasAllergies, $ipHash, $successLimit) {
                 $n = DB::table('registrations')
                     ->where('ip_hash', $ipHash)
                     ->where('created_at', '>=', now()->subSeconds((int) config('gamejam.registration.window_seconds')))
@@ -129,12 +129,12 @@ class RegistrationController extends Controller
                     return 'rate-limited';
                 }
 
-                if ($emails && DB::table('participants')->whereIn(DB::raw('lower(email)'), $emails)->exists()) {
+                if ($emails && DB::table('participants')->whereIn('email_key', $emails)->exists()) {
                     return 'duplicate-email';
                 }
                 $fieldErrors = [];
                 if ($data['mode'] === 'team'
-                    && DB::table('teams')->whereRaw('lower(name) = lower(?)', [$data['teamName']])->exists()) {
+                    && DB::table('teams')->whereRaw('name_key = lower(?)', [$data['teamName']])->exists()) {
                     $fieldErrors['teamName'] = self::MSG_DUP_TEAM;
                 }
                 if ($fieldErrors) {
@@ -142,7 +142,9 @@ class RegistrationController extends Controller
                 }
 
                 $now = now();
-                $regId = DB::table('registrations')->insertGetId([
+                $regId = (string) Str::uuid();
+                DB::table('registrations')->insert([
+                    'id' => $regId,
                     'mode' => $data['mode'],
                     'ip_hash' => $ipHash,
                     'gdpr_consent_at' => $now,
@@ -152,7 +154,8 @@ class RegistrationController extends Controller
 
                 $teamId = null;
                 if ($data['mode'] === 'team') {
-                    $teamId = DB::table('teams')->insertGetId(['name' => $data['teamName'], 'origin' => 'registration']);
+                    $teamId = (string) Str::uuid();
+                    DB::table('teams')->insert(['id' => $teamId, 'name' => $data['teamName'], 'origin' => 'registration']);
                 }
 
                 $adult = (int) config('gamejam.ages.adult');
@@ -171,7 +174,7 @@ class RegistrationController extends Controller
                         'age' => $p['age'],
                         'school_type' => $p['schoolType'],
                         'school_name' => $p['schoolName'],
-                        'focus' => '{'.implode(',', $p['focus']).'}',
+                        'focus' => json_encode(array_values($p['focus'])),
                         'focus_note' => $p['focusNote'],
                         'allergies' => $p['allergies'],
                         'guardian_name' => $minor ? $p['guardianName'] : null,
@@ -224,8 +227,7 @@ class RegistrationController extends Controller
 
     private function attemptLimited(string $ipHash, int $limit): bool
     {
-        return DB::transaction(function () use ($ipHash, $limit) {
-            DB::select('select pg_advisory_xact_lock(hashtext(?))', ["reg-attempt:{$ipHash}"]);
+        return DbLock::transaction("reg-attempt:{$ipHash}", function () use ($ipHash, $limit) {
             $n = DB::table('registration_attempts')
                 ->where('ip_hash', $ipHash)
                 ->where('created_at', '>=', now()->subSeconds((int) config('gamejam.registration.window_seconds')))
@@ -254,10 +256,10 @@ class RegistrationController extends Controller
 
     private function uniqueViolationResult(array $unique): array
     {
-        if ($unique['constraint'] === 'teams_name_lower_uq') {
+        if ($unique['constraint'] === 'teams_name_key_unique') {
             return ['ok' => false, 'error' => self::MSG_INVALID, 'fieldErrors' => ['teamName' => self::MSG_DUP_TEAM]];
         }
-        if ($unique['constraint'] === 'participants_email_lower_uq') {
+        if ($unique['constraint'] === 'participants_email_key_unique') {
             return ['ok' => false, 'error' => self::MSG_DUP_EMAIL];
         }
 

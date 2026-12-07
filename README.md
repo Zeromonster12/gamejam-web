@@ -8,7 +8,7 @@ Registrácia tímov a jednotlivcov na GameJam 2027 a administrácia pre organiz�
 | --- | --- |
 | Frontend (`apps/web`) | Next.js 16, React 19, TypeScript, Tailwind CSS 4 |
 | Backend (`apps/api`) | Laravel 12, PHP 8.4 (FrankenPHP), Laravel Sanctum |
-| Databáza | PostgreSQL 17 |
+| Databáza | MariaDB 10.11 |
 | Reverse proxy | Caddy 2 (HTTPS cez Let's Encrypt) |
 | Prevádzka | Docker Compose |
 
@@ -22,7 +22,7 @@ Služby v `docker-compose.yml`:
 - `api` – Laravel API
 - `api-migrate` – databázové migrácie pri každom spustení
 - `scheduler` – pravidelné mazanie starých záznamov (každých 10 minút)
-- `db` – PostgreSQL
+- `db` – MariaDB
 
 ## Požiadavky na server
 
@@ -48,7 +48,7 @@ Vyplň `.env`:
 | --- | --- |
 | `SITE_ADDRESS` | doména, napr. `gamejam.ukf.sk` |
 | `SITE_URL` | `https://gamejam.ukf.sk` |
-| `POSTGRES_PASSWORD` | `openssl rand -hex 24` |
+| `DB_PASSWORD` | `openssl rand -hex 24` |
 | `APP_DB_PASSWORD` | `openssl rand -hex 24` (iné ako predchádzajúce) |
 | `API_APP_KEY` | `echo "base64:$(openssl rand -base64 32)"` |
 | `IP_HASH_SECRET` | `openssl rand -base64 48` |
@@ -56,7 +56,7 @@ Vyplň `.env`:
 | `SESSION_SECURE_COOKIE` | `true` |
 | `REGISTRATION_OPEN` | `true`, po uzavretí registrácie `false` |
 
-Heslá a kľúče vygeneruj raz a nemeň ich. `POSTGRES_PASSWORD` a `APP_DB_PASSWORD` sa do databázy zapíšu len pri
+Heslá a kľúče vygeneruj raz a nemeň ich. `DB_PASSWORD` a `APP_DB_PASSWORD` sa do databázy zapíšu len pri
 prvom spustení, neskoršia zmena v `.env` by API odpojila od databázy. Zmena `API_APP_KEY` odhlási všetkých
 organizátorov a zmena `IP_HASH_SECRET` vynuluje limity pokusov.
 
@@ -112,16 +112,14 @@ Zálohy ukladaj mimo priečinka s repozitárom (príkazy spúšťaj v priečinku
 
 ```bash
 mkdir -p ~/gamejam-zalohy && chmod 700 ~/gamejam-zalohy
-docker compose exec -T db pg_dump -U gamejam gamejam | gzip > ~/gamejam-zalohy/zaloha-$(date +%F).sql.gz
+docker compose exec -T db sh -c 'mariadb-dump -ugamejam -p"$MARIADB_PASSWORD" --single-transaction gamejam' | gzip > ~/gamejam-zalohy/zaloha-$(date +%F).sql.gz
 ```
 
 Obnova zo zálohy (nahradí celú databázu obsahom zálohy):
 
 ```bash
 docker compose stop api scheduler
-docker compose exec -T db psql -U gamejam -d postgres -c "DROP DATABASE gamejam WITH (FORCE)" -c "CREATE DATABASE gamejam OWNER gamejam"
-gunzip -c ~/gamejam-zalohy/zaloha-DATUM.sql.gz | docker compose exec -T db psql -q -U gamejam -d gamejam -v ON_ERROR_STOP=1
-docker compose exec -T db sh /docker-entrypoint-initdb.d/01-app-role.sh
+gunzip -c ~/gamejam-zalohy/zaloha-DATUM.sql.gz | docker compose exec -T db sh -c 'mariadb -ugamejam -p"$MARIADB_PASSWORD" gamejam'
 docker compose up -d
 ```
 

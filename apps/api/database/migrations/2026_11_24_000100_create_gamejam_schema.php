@@ -1,98 +1,96 @@
 <?php
 
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
     public function up(): void
     {
-        DB::unprepared(<<<'SQL'
-            CREATE TABLE registrations (
-                id uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-                mode text NOT NULL,
-                ip_hash text NOT NULL,
-                gdpr_consent_at timestamp with time zone NOT NULL,
-                health_consent_at timestamp with time zone,
-                consent_version text DEFAULT '2027-01' NOT NULL,
-                created_at timestamp with time zone DEFAULT now() NOT NULL
-            );
-            CREATE INDEX registrations_ip_created_idx ON registrations USING btree (ip_hash, created_at);
+        $id = fn (Blueprint $t) => $t->uuid('id')->default(DB::raw('uuid()'))->primary();
+        $created = fn (Blueprint $t) => $t->timestamp('created_at', 6)->useCurrent();
 
-            CREATE TABLE teams (
-                id uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-                name text NOT NULL,
-                origin text NOT NULL,
-                notes text,
-                created_at timestamp with time zone DEFAULT now() NOT NULL
-            );
-            CREATE UNIQUE INDEX teams_name_lower_uq ON teams USING btree (lower(name));
+        Schema::create('registrations', function (Blueprint $t) use ($id, $created) {
+            $id($t);
+            $t->string('mode', 16);
+            $t->string('ip_hash', 64);
+            $t->timestamp('gdpr_consent_at', 6);
+            $t->timestamp('health_consent_at', 6)->nullable();
+            $t->string('consent_version', 32)->default('2027-01');
+            $created($t);
+            $t->index(['ip_hash', 'created_at'], 'registrations_ip_created_idx');
+        });
 
-            CREATE TABLE participants (
-                id uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-                registration_id uuid NOT NULL REFERENCES registrations(id) ON DELETE CASCADE,
-                team_id uuid REFERENCES teams(id) ON DELETE SET NULL,
-                origin text NOT NULL,
-                is_leader boolean DEFAULT false NOT NULL,
-                first_name text NOT NULL,
-                last_name text NOT NULL,
-                email text,
-                age integer NOT NULL,
-                school_type text NOT NULL,
-                school_name text NOT NULL,
-                focus text[] NOT NULL,
-                focus_note text,
-                allergies text,
-                guardian_name text,
-                guardian_contact text,
-                guardian_consent boolean DEFAULT false NOT NULL,
-                created_at timestamp with time zone DEFAULT now() NOT NULL
-            );
-            CREATE INDEX participants_team_idx ON participants USING btree (team_id);
-            CREATE UNIQUE INDEX participants_email_lower_uq ON participants USING btree (lower(email)) WHERE email IS NOT NULL;
+        Schema::create('teams', function (Blueprint $t) use ($id, $created) {
+            $id($t);
+            $t->string('name');
+            $t->string('name_key')->collation('utf8mb4_bin')->storedAs('lower(`name`)');
+            $t->string('origin', 16);
+            $t->text('notes')->nullable();
+            $created($t);
+            $t->unique('name_key', 'teams_name_key_unique');
+        });
 
-            CREATE TABLE login_attempts (
-                id uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-                ip_hash text NOT NULL,
-                success boolean NOT NULL,
-                created_at timestamp with time zone DEFAULT now() NOT NULL
-            );
-            CREATE INDEX login_attempts_ip_created_idx ON login_attempts USING btree (ip_hash, created_at);
-            CREATE INDEX login_attempts_fail_created_idx ON login_attempts USING btree (created_at) WHERE success = false;
+        Schema::create('participants', function (Blueprint $t) use ($id, $created) {
+            $id($t);
+            $t->foreignUuid('registration_id')->constrained('registrations')->cascadeOnDelete();
+            $t->foreignUuid('team_id')->nullable()->constrained('teams')->nullOnDelete();
+            $t->string('origin', 16);
+            $t->boolean('is_leader')->default(false);
+            $t->string('first_name');
+            $t->string('last_name');
+            $t->string('email', 254)->nullable();
+            $t->string('email_key', 254)->nullable()->collation('utf8mb4_bin')->storedAs('lower(`email`)');
+            $t->unsignedSmallInteger('age');
+            $t->string('school_type', 16);
+            $t->string('school_name');
+            $t->json('focus');
+            $t->text('focus_note')->nullable();
+            $t->text('allergies')->nullable();
+            $t->string('guardian_name')->nullable();
+            $t->string('guardian_contact')->nullable();
+            $t->boolean('guardian_consent')->default(false);
+            $created($t);
+            $t->index('team_id', 'participants_team_idx');
+            $t->unique('email_key', 'participants_email_key_unique');
+        });
 
-            CREATE TABLE registration_attempts (
-                id uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-                ip_hash text NOT NULL,
-                created_at timestamp with time zone DEFAULT now() NOT NULL
-            );
-            CREATE INDEX registration_attempts_ip_created_idx ON registration_attempts USING btree (ip_hash, created_at);
+        Schema::create('login_attempts', function (Blueprint $t) use ($id, $created) {
+            $id($t);
+            $t->string('ip_hash', 64);
+            $t->boolean('success');
+            $created($t);
+            $t->index(['ip_hash', 'created_at'], 'login_attempts_ip_created_idx');
+            $t->index(['success', 'created_at'], 'login_attempts_success_created_idx');
+        });
 
-            CREATE TABLE admin_state (
-                id integer PRIMARY KEY NOT NULL,
-                sessions_valid_after timestamp with time zone NOT NULL
-            );
-            INSERT INTO admin_state (id, sessions_valid_after) VALUES (1, to_timestamp(0)) ON CONFLICT (id) DO NOTHING;
+        Schema::create('registration_attempts', function (Blueprint $t) use ($id, $created) {
+            $id($t);
+            $t->string('ip_hash', 64);
+            $created($t);
+            $t->index(['ip_hash', 'created_at'], 'registration_attempts_ip_created_idx');
+        });
 
-            CREATE TABLE admin_audit (
-                id uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-                action text NOT NULL,
-                ip_hash text NOT NULL,
-                created_at timestamp with time zone DEFAULT now() NOT NULL
-            );
-            CREATE INDEX admin_audit_created_idx ON admin_audit USING btree (created_at);
-        SQL);
+        Schema::create('admin_audit', function (Blueprint $t) use ($id, $created) {
+            $id($t);
+            $t->string('action', 32);
+            $t->string('ip_hash', 64);
+            $t->foreignId('user_id')->nullable()->constrained('users')->nullOnDelete();
+            $created($t);
+            $t->index('created_at', 'admin_audit_created_idx');
+            $t->index('user_id', 'admin_audit_user_idx');
+        });
     }
 
     public function down(): void
     {
-        DB::unprepared(<<<'SQL'
-            DROP TABLE IF EXISTS participants;
-            DROP TABLE IF EXISTS teams;
-            DROP TABLE IF EXISTS registrations;
-            DROP TABLE IF EXISTS login_attempts;
-            DROP TABLE IF EXISTS registration_attempts;
-            DROP TABLE IF EXISTS admin_state;
-            DROP TABLE IF EXISTS admin_audit;
-        SQL);
+        Schema::dropIfExists('participants');
+        Schema::dropIfExists('teams');
+        Schema::dropIfExists('registrations');
+        Schema::dropIfExists('login_attempts');
+        Schema::dropIfExists('registration_attempts');
+        Schema::dropIfExists('admin_audit');
     }
 };

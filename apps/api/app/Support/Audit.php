@@ -37,8 +37,7 @@ class Audit
     public static function oncePer(string $action, string $ipHash, int $seconds): void
     {
         try {
-            DB::transaction(function () use ($action, $ipHash, $seconds) {
-                DB::select('select pg_advisory_xact_lock(hashtext(?))', ["audit:{$action}:{$ipHash}"]);
+            DbLock::transaction("audit:{$action}:{$ipHash}", function () use ($action, $ipHash, $seconds) {
                 $recent = DB::table('admin_audit')
                     ->where('action', $action)->where('ip_hash', $ipHash)
                     ->where('created_at', '>=', now()->subSeconds($seconds))

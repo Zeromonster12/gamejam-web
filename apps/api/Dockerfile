@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 FROM dunglas/frankenphp:1-php8.4-alpine AS base
-RUN install-php-extensions pdo_pgsql intl opcache pcntl zip bcmath
+RUN install-php-extensions pdo_mysql intl opcache pcntl zip bcmath
 WORKDIR /app
 ENV SERVER_NAME=:8000 \
     SERVER_ROOT=/app/public \

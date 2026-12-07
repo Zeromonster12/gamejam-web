@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class TeamController extends Controller
 {
@@ -33,7 +34,7 @@ class TeamController extends Controller
         $ids = array_values(array_unique(array_map('strtolower', $ids)));
 
         return $this->act($request, 'create_team', fn () => DB::transaction(function () use ($name, $ids) {
-            if (DB::table('teams')->whereRaw('lower(name) = lower(?)', [$name])->exists()) {
+            if (DB::table('teams')->whereRaw('name_key = lower(?)', [$name])->exists()) {
                 return [false, 'Tím s týmto názvom už existuje.'];
             }
             $found = DB::table('participants')->whereIn('id', $ids)->lockForUpdate()->get(['id', 'team_id']);
@@ -43,7 +44,8 @@ class TeamController extends Controller
             if ($found->contains(fn ($p) => $p->team_id !== null)) {
                 return [false, 'Niektorý z vybraných hráčov už je v tíme. Vyber len nepriradených hráčov a obnov stránku.'];
             }
-            $teamId = DB::table('teams')->insertGetId(['name' => $name, 'origin' => 'admin']);
+            $teamId = (string) Str::uuid();
+            DB::table('teams')->insert(['id' => $teamId, 'name' => $name, 'origin' => 'admin']);
             DB::table('participants')->whereIn('id', $ids)->update(['team_id' => $teamId, 'is_leader' => false]);
             $n = count($ids);
             $word = $n === 1 ? 'hráč' : ($n < 5 ? 'hráči' : 'hráčov');
@@ -60,7 +62,7 @@ class TeamController extends Controller
         }
 
         return $this->act($request, 'rename_team', function () use ($team, $name) {
-            if (DB::table('teams')->whereRaw('lower(name) = lower(?)', [$name])->where('id', '!=', $team)->exists()) {
+            if (DB::table('teams')->whereRaw('name_key = lower(?)', [$name])->where('id', '!=', $team)->exists()) {
                 return [false, 'Tím s týmto názvom už existuje.'];
             }
             $n = DB::table('teams')->where('id', $team)->update(['name' => $name]);

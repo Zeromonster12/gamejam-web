@@ -24,8 +24,7 @@ class LoginGate
     {
         $cfg = config('gamejam.login');
 
-        return DB::transaction(function () use ($bucket, $known, $device, $cfg) {
-            DB::select('select pg_advisory_xact_lock(hashtext(?))', ["login:{$bucket}"]);
+        return DbLock::transaction("login:{$bucket}", function () use ($bucket, $known, $device, $cfg) {
             $since = now()->subSeconds((int) $cfg['window_seconds']);
             $n = (int) DB::selectOne(
                 'select count(*) as n from (select 1 from login_attempts where ip_hash = ? and success = false and created_at >= ? limit ?) t',
@@ -50,9 +49,10 @@ class LoginGate
                     return $gate + ['attemptId' => null, 'retryAfter' => $wait];
                 }
             }
-            $row = DB::selectOne('insert into login_attempts (ip_hash, success) values (?, false) returning id', [$bucket]);
+            $attemptId = (string) Str::uuid();
+            DB::table('login_attempts')->insert(['id' => $attemptId, 'ip_hash' => $bucket, 'success' => false]);
 
-            return $gate + ['attemptId' => $row->id, 'retryAfter' => 0];
+            return $gate + ['attemptId' => $attemptId, 'retryAfter' => 0];
         });
     }
 

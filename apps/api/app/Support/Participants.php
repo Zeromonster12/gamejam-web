@@ -38,11 +38,9 @@ class Participants
 
     public static function parseArray(?string $v): array
     {
-        if ($v === null || $v === '{}') {
-            return [];
-        }
+        $list = $v === null ? null : json_decode($v, true);
 
-        return array_map(fn ($s) => trim($s, '"'), explode(',', trim($v, '{}')));
+        return is_array($list) ? array_values(array_filter($list, 'is_string')) : [];
     }
 
     private static function map(object $r): array

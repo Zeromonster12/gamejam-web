@@ -25,12 +25,10 @@ class ErrorCode
     public static function uniqueViolation(Throwable $e): ?array
     {
         for ($cur = $e, $i = 0; $cur && $i < 5; $cur = $cur->getPrevious(), $i++) {
-            if (($cur instanceof QueryException || $cur instanceof PDOException) && ($cur->errorInfo[0] ?? null) === '23505') {
-                $msg = (string) ($cur->errorInfo[2] ?? '');
-                preg_match('/unique constraint "([^"]+)"/', $msg, $c);
-                preg_match('/DETAIL:\s*(.*)$/s', $msg, $d);
+            if (($cur instanceof QueryException || $cur instanceof PDOException) && (int) ($cur->errorInfo[1] ?? 0) === 1062) {
+                preg_match("/for key '(?:[^'.]+\.)?([^']+)'/", (string) ($cur->errorInfo[2] ?? ''), $c);
 
-                return ['constraint' => $c[1] ?? null, 'detail' => isset($d[1]) ? trim($d[1]) : null];
+                return ['constraint' => $c[1] ?? null];
             }
         }
 

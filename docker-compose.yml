@@ -12,18 +12,19 @@ x-hardening: &hardening
 
 services:
   db:
-    image: postgres:17-alpine
+    image: mariadb:10.11
     restart: unless-stopped
     environment:
-      POSTGRES_DB: gamejam
-      POSTGRES_USER: gamejam
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Nastav POSTGRES_PASSWORD v .env}
+      MARIADB_DATABASE: gamejam
+      MARIADB_USER: gamejam
+      MARIADB_PASSWORD: ${DB_PASSWORD:?Nastav DB_PASSWORD v .env}
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Nastav APP_DB_PASSWORD v .env}
     volumes:
-      - pgdata:/var/lib/postgresql/data
-      - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
+      - dbdata:/var/lib/mysql
+      - ./docker/mariadb-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U gamejam -d gamejam"]
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -42,12 +43,12 @@ services:
       APP_KEY: ${API_APP_KEY:?Nastav API_APP_KEY v .env (README.md)}
       APP_URL: ${SITE_URL:-http://localhost}
       LOG_CHANNEL: stderr
-      DB_CONNECTION: pgsql
+      DB_CONNECTION: mariadb
       DB_HOST: db
-      DB_PORT: "5432"
+      DB_PORT: "3306"
       DB_DATABASE: gamejam
       DB_USERNAME: gamejam
-      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      DB_PASSWORD: ${DB_PASSWORD}
       IP_HASH_SECRET: ${IP_HASH_SECRET:?Nastav IP_HASH_SECRET v .env}
       FORM_TOKEN_SECRET: ${FORM_TOKEN_SECRET:-}
       REGISTRATION_OPEN: ${REGISTRATION_OPEN:-true}
@@ -155,16 +156,17 @@ services:
       - NET_BIND_SERVICE
 
   db-test:
-    image: postgres:17-alpine
+    image: mariadb:10.11
     profiles: ["test"]
     environment:
-      POSTGRES_DB: gamejam_test
-      POSTGRES_USER: gamejam
-      POSTGRES_PASSWORD: test
+      MARIADB_DATABASE: gamejam_test
+      MARIADB_USER: gamejam
+      MARIADB_PASSWORD: test
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
     tmpfs:
-      - /var/lib/postgresql/data
+      - /var/lib/mysql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U gamejam -d gamejam_test"]
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 2s
       timeout: 5s
       retries: 30
@@ -183,9 +185,9 @@ services:
       - ./apps/api:/app
       - ./apps/web/src/lib:/web-lib:ro
     environment:
-      DB_CONNECTION: pgsql
+      DB_CONNECTION: mariadb
       DB_HOST: db-test
-      DB_PORT: "5432"
+      DB_PORT: "3306"
       DB_DATABASE: gamejam_test
       DB_USERNAME: gamejam
       DB_PASSWORD: test
@@ -194,6 +196,6 @@ services:
     command: ["sh", "-c", "composer install --no-interaction --no-progress --quiet && php artisan test"]
 
 volumes:
-  pgdata:
+  dbdata:
   caddy_data:
   caddy_config:

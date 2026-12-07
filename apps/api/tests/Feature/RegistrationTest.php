@@ -63,11 +63,11 @@ class RegistrationTest extends TestCase
         $this->assertCount(3, $people);
         $leader = $people->firstWhere('is_leader', true);
         $this->assertSame('ema.velka@example.com', $leader->email);
-        $this->assertSame('{grafika,zvuk-hudba}', $leader->focus);
+        $this->assertSame(['grafika', 'zvuk-hudba'], json_decode($leader->focus, true));
         $minor = $people->firstWhere('age', 15);
         $this->assertSame('mlady.hrac@example.com', $minor->email);
         $this->assertSame('Mama', $minor->guardian_name);
-        $this->assertTrue($minor->guardian_consent);
+        $this->assertTrue((bool) $minor->guardian_consent);
         $adult = $people->firstWhere('age', 19);
         $this->assertNull($adult->guardian_name);
 
@@ -82,7 +82,7 @@ class RegistrationTest extends TestCase
         $this->register(self::soloPayload())->assertExactJson(['ok' => true, 'mode' => 'solo', 'firstName' => 'Sólo']);
         $p = DB::table('participants')->first();
         $this->assertNull($p->team_id);
-        $this->assertFalse($p->is_leader);
+        $this->assertFalse((bool) $p->is_leader);
         $this->assertSame('solo', $p->origin);
     }
 

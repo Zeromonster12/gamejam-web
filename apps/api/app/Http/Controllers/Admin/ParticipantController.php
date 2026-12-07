@@ -77,6 +77,8 @@ class ParticipantController extends Controller
 
     public static function deleteOrphanRegistrations(): void
     {
-        DB::statement('delete from registrations r where not exists (select 1 from participants p where p.registration_id = r.id)');
+        DB::table('registrations')
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('participants')->whereColumn('participants.registration_id', 'registrations.id'))
+            ->delete();
     }
 }
