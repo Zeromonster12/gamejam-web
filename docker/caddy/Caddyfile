@@ -1,0 +1,38 @@
+{
+	admin off
+	servers {
+		trusted_proxies static {$CADDY_TRUSTED_PROXIES:127.0.0.1/32}
+		trusted_proxies_strict
+	}
+}
+
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+	request_body {
+		max_size 1MB
+	}
+
+	handle /api/* {
+		reverse_proxy api:8000 {
+			header_up X-Forwarded-For {client_ip}
+		}
+	}
+	handle /sanctum/* {
+		reverse_proxy api:8000 {
+			header_up X-Forwarded-For {client_ip}
+		}
+	}
+	handle {
+		reverse_proxy web:3000 {
+			header_up X-Forwarded-For {client_ip}
+		}
+	}
+
+	header {
+		-Server
+		?X-Content-Type-Options nosniff
+		?X-Frame-Options DENY
+		?Referrer-Policy strict-origin-when-cross-origin
+		?Strict-Transport-Security "max-age=63072000; includeSubDomains"
+	}
+}

@@ -1,0 +1,41 @@
+{
+  "version": "2027-01",
+  "consent": {
+    "gdpr": "Súhlasím so spracovaním osobných údajov na účel organizácie {event}.",
+    "gdprTeam": "Potvrdzujem, že ostatní členovia tímu o registrácii vedia a súhlasia so spracovaním svojich údajov.",
+    "health": "Výslovne súhlasím so spracovaním údajov o zdraví (alergie) výlučne na zabezpečenie stravy a bezpečnosti počas eventu.",
+    "guardian": "Zákonný zástupca je informovaný a súhlasí s účasťou. Podpísaný súhlas prinesiem na event."
+  },
+  "privacy": {
+    "title": "Ako spracúvame tvoje údaje",
+    "items": [
+      { "label": "Prevádzkovateľ", "text": "{dataController}" },
+      {
+        "label": "Účel",
+        "text": "organizácia {event} – registrácia, zostavenie tímov, kontakt pred eventom, strava a bezpečnosť počas eventu."
+      },
+      {
+        "label": "Rozsah",
+        "text": "meno, priezvisko, e-mail, vek, škola, zameranie a poznámka; pri neplnoletých meno a kontakt zákonného zástupcu; alergie iba s tvojím výslovným súhlasom."
+      },
+      {
+        "label": "Právny základ",
+        "text": "súhlas (čl. 6 ods. 1 písm. a) GDPR), pri údajoch o zdraví výslovný súhlas (čl. 9 ods. 2 písm. a) GDPR)."
+      },
+      {
+        "label": "Uchovávanie",
+        "text": "najdlhšie {retention} po skončení eventu, potom údaje vymažeme. Neposkytujeme ich tretím stranám a nepoužívame na marketing."
+      },
+      {
+        "label": "Tvoje práva",
+        "text": "prístup k údajom, oprava, vymazanie, obmedzenie spracúvania, prenosnosť, odvolanie súhlasu kedykoľvek (bez vplyvu na predchádzajúce spracúvanie) a sťažnosť na Úrade na ochranu osobných údajov SR."
+      },
+      { "label": "Kontakt", "text": "{contactEmail}", "email": true }
+    ]
+  },
+  "mail": {
+    "privacy": "Tvoje údaje (meno, vek, škola, zameranie, prípadne alergie a údaje zákonného zástupcu) spracúvame len na organizáciu podujatia a vymažeme ich najneskôr {retention} po jeho skončení.",
+    "leaderFooter": "Ak chceš niečo zmeniť alebo registráciu zrušiť, napíš nám na {contactEmail}.",
+    "memberFooter": "Ak o registrácii nevieš alebo nechceš byť prihlásený(á), napíš nám na {contactEmail} – tvoje údaje vymažeme."
+  }
+}

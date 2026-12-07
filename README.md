@@ -1,100 +1,199 @@
 # GameJam 2027 – registračný web
 
-Jednostránkový registračný web v štýle pixel/HUD plagátu (GAME JAM + džem 2027) s admin rozhraním pre organizátorov.
+Registrácia tímov a jednotlivcov na GameJam 2027 a administrácia pre organizátorov.
 
-- **Verejná stránka `/`**:
-  - HUD s odpočtom do štartu, animovaný pixel nadpis, info o evente a výhrach.
-  - Registrácia **tímu** (kapitán + 1–4 hráči) alebo **sóla** (organizátori ho priradia do tímu).
-  - Pri hráčoch pod 18 rokov formulár pýta údaje a súhlas zákonného zástupcu.
-  - Súhlas so spracovaním údajov podľa GDPR. Ak niekto uvedie alergie, pýta aj výslovný súhlas so spracovaním údajov o zdraví.
-- **Admin `/admin`**:
-  - Prehľad tímov a sólistov, priradenie sólistu do tímu alebo vytvorenie nového tímu zo sólistov.
-  - Presuny hráčov, premenovanie tímu, zmena kapitána, poznámky, mazanie.
-  - Export CSV (všetko alebo strava/alergie), audit log a vymazanie všetkých dát po evente.
+## Technológie
 
-## Stack
-
-| Vrstva | Technológia |
+| Časť | Technológia |
 | --- | --- |
-| Framework | Next.js 16 (App Router, Server Actions, Cache Components), React 19, TypeScript |
-| UI | Tailwind CSS 4, vlastné CSS animácie (bez knižníc), self-hosted fonty Space Mono a Silkscreen (s doplnenými slovenskými znakmi) |
-| Validácia | zod 4 – rovnaká schéma na klientovi aj serveri (`src/lib/validation.ts`) |
-| Databáza | PostgreSQL cez Drizzle ORM; lokálne PGlite (Postgres vo WASM, nič netreba inštalovať) |
-| Auth | heslo organizátora (scrypt) + podpísaná session v httpOnly cookie (JWT, jose) |
-| Testy | Playwright E2E (49 testov) |
+| Frontend (`apps/web`) | Next.js 16, React 19, TypeScript, Tailwind CSS 4 |
+| Backend (`apps/api`) | Laravel 12, PHP 8.4 (FrankenPHP), Laravel Sanctum |
+| Databáza | PostgreSQL 17 |
+| Reverse proxy | Caddy 2 (HTTPS cez Let's Encrypt) |
+| Prevádzka | Docker Compose |
 
-## Rýchly štart (lokálne)
+Všetko beží na jednej doméne. Caddy posiela `/api/*` a `/sanctum/*` na Laravel, ostatné požiadavky na Next.js.
+Databáza ani backend nie sú dostupné zvonka.
 
-```bash
-npm install
-cp .env.example .env.local
-npm run admin:hash -- "tvoje-silne-heslo"   # výstup vlož do ADMIN_PASSWORD_HASH v .env.local
-npm run dev                                  # http://localhost:3000, admin na /admin
-```
+Služby v `docker-compose.yml`:
 
-Bez `DATABASE_URL` sa použije lokálna PGlite databáza v `./.data/pglite` a migrácie prebehnú automaticky.
+- `caddy` – reverse proxy, jediná služba s otvorenými portami (80, 443)
+- `web` – Next.js
+- `api` – Laravel API
+- `api-migrate` – databázové migrácie pri každom spustení
+- `scheduler` – pravidelné mazanie starých záznamov (každých 10 minút)
+- `db` – PostgreSQL
+
+## Požiadavky na server
+
+- Linux s Docker Engine 24+ a Docker Compose 2.17+
+- 2 vCPU, 2 GB RAM, 10 GB disku (Docker obrazy zaberú približne 2 GB, cache buildov rastie s každou
+  aktualizáciou a dá sa vyčistiť príkazom `docker builder prune`)
+- doména s DNS záznamom na server
+- otvorené porty 80 a 443 (TCP) a voliteľne 443 (UDP) pre HTTP/3
+- server musí mať prístup na internet (sťahovanie Docker obrazov a balíkov, certifikát Let's Encrypt)
 
 ## Nasadenie
 
-Podrobný návod pre **Vercel + Neon** aj **Docker (docker compose + Postgres)** je v [`docs/DEPLOY.md`](docs/DEPLOY.md). Obsahuje aj nastavenie reverse proxy (nginx, Caddy, Cloudflare), premenné prostredia, export a mazanie dát.
+```bash
+git clone https://github.com/Zeromonster12/gamejam-web.git
+cd gamejam-web
+cp .env.example .env
+chmod 600 .env
+```
 
-## Čo treba doplniť pred spustením
+Vyplň `.env`:
 
-Všetko je v **`src/lib/event.ts`**:
+| Premenná | Hodnota |
+| --- | --- |
+| `SITE_ADDRESS` | doména, napr. `gamejam.ukf.sk` |
+| `SITE_URL` | `https://gamejam.ukf.sk` |
+| `POSTGRES_PASSWORD` | `openssl rand -hex 24` |
+| `APP_DB_PASSWORD` | `openssl rand -hex 24` (iné ako predchádzajúce) |
+| `API_APP_KEY` | `echo "base64:$(openssl rand -base64 32)"` |
+| `IP_HASH_SECRET` | `openssl rand -base64 48` |
+| `FORM_TOKEN_SECRET` | `openssl rand -base64 48` |
+| `SESSION_SECURE_COOKIE` | `true` |
+| `REGISTRATION_OPEN` | `true`, po uzavretí registrácie `false` |
 
-- `contactEmail` – kontakt na organizátorov (teraz `gamejam@example.com`),
-- `dataController` – prevádzkovateľ osobných údajov (názov, adresa, IČO) do textu „Ako spracúvame tvoje údaje“,
-- dátumy, miesto a výhry, ak sa zmenia. Ak sa zmenia, pregeneruj aj `src/app/opengraph-image.png`.
+Heslá a kľúče vygeneruj raz a nemeň ich. `POSTGRES_PASSWORD` a `APP_DB_PASSWORD` sa do databázy zapíšu len pri
+prvom spustení, neskoršia zmena v `.env` by API odpojila od databázy. Zmena `API_APP_KEY` odhlási všetkých
+organizátorov a zmena `IP_HASH_SECRET` vynuluje limity pokusov.
 
-Odporúčam, aby text o spracúvaní údajov a súhlasy (najmä za spoluhráčov, údaje o zdraví a neplnoletých) skontroloval niekto zodpovedný za GDPR na fakulte.
+Pred prvým spustením vyplň v `apps/web/src/lib/gamejam.json`:
 
-## Štruktúra
+- `contactEmail` – kontakt na organizátorov (zobrazuje sa na webe a v e-mailoch),
+- `dataController` – prevádzkovateľ osobných údajov (názov, adresa, IČO).
+
+Zmeny v `gamejam.json` a `legal.json` commitni do repozitára, nie iba na serveri, inak `git pull` pri aktualizácii
+skončí konfliktom.
+
+Spustenie:
+
+```bash
+docker compose up -d --build
+docker compose ps
+curl https://gamejam.ukf.sk/api/health
+```
+
+Prvý build trvá niekoľko minút. Služba `api-migrate` po vytvorení tabuliek skončí so stavom `exited (0)`, to je
+v poriadku. Ostatné služby majú byť `running` (`healthy`). Pri probléme pomôže `docker compose logs -f api web caddy`.
+
+Vytvorenie účtu organizátora (heslo sa zadáva interaktívne, minimálne 12 znakov):
+
+```bash
+docker compose exec api php artisan admin:create meno@ukf.sk --name="Meno Priezvisko"
+docker compose exec api php artisan admin:list
+docker compose exec api php artisan admin:delete meno@ukf.sk
+```
+
+Administrácia je na `https://<doména>/admin`.
+
+## Aktualizácia a zmeny nastavení
+
+Nová verzia kódu (migrácie databázy sa spustia automaticky):
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+Zmena v `.env` (napr. uzavretie registrácie cez `REGISTRATION_OPEN=false`) sa prejaví po:
+
+```bash
+docker compose up -d
+```
+
+Príkaz `docker compose down -v` nepoužívaj, pokiaľ nechceš nenávratne zmazať databázu.
+
+## Zálohy
+
+Zálohy ukladaj mimo priečinka s repozitárom (príkazy spúšťaj v priečinku s `docker-compose.yml`):
+
+```bash
+mkdir -p ~/gamejam-zalohy && chmod 700 ~/gamejam-zalohy
+docker compose exec -T db pg_dump -U gamejam gamejam | gzip > ~/gamejam-zalohy/zaloha-$(date +%F).sql.gz
+```
+
+Obnova zo zálohy (nahradí celú databázu obsahom zálohy):
+
+```bash
+docker compose stop api scheduler
+docker compose exec -T db psql -U gamejam -d postgres -c "DROP DATABASE gamejam WITH (FORCE)" -c "CREATE DATABASE gamejam OWNER gamejam"
+gunzip -c ~/gamejam-zalohy/zaloha-DATUM.sql.gz | docker compose exec -T db psql -q -U gamejam -d gamejam -v ON_ERROR_STOP=1
+docker compose exec -T db sh /docker-entrypoint-initdb.d/01-app-role.sh
+docker compose up -d
+```
+
+Zálohy obsahujú osobné údaje a heslá organizátorov v zahashovanej podobe. Po skončení podujatia ich treba zmazať.
+
+## Po skončení podujatia
+
+1. Stiahni potrebné exporty a v administrácii vymaž všetky dáta (sekcia Danger zone), najneskôr v lehote
+   uvedenej v administrácii.
+2. Zmaž zálohy v `~/gamejam-zalohy`.
+3. Ak sa web už nebude používať, zastav ho a zmaž aj databázu: `docker compose down -v`.
+
+## Voliteľné nastavenia
+
+Potvrdzovacie e-maily po registrácii (v `.env`):
 
 ```
-src/app/page.tsx                 verejná stránka (HUD, hero, info, registrácia, floor)
-src/components/                  pixel art, HUD, formulár (RegistrationForm, PersonCard…)
-src/app/actions/register.ts      server action registrácie (validácia, rate limit, token formulára)
-src/app/actions/admin.ts         admin akcie (každá overuje session)
-src/app/admin/                   admin UI, login, CSV export
-src/lib/                         event.ts, validation.ts, auth, CSP, IP, CSV, audit
-src/db/                          Drizzle schéma a pripojenie (Postgres / PGlite)
-drizzle/                         SQL migrácie
-src/assets/pixel-art.json        vektorové pixel assety vyexportované z plagátu (Affinity)
-public/partners, public/fonts    logá partnerov, pixel font
-tests/                           Playwright E2E testy
+REGISTRATION_EMAILS=true
+MAIL_MAILER=smtp
+MAIL_HOST=smtp.example.sk
+MAIL_PORT=587
+MAIL_USERNAME=
+MAIL_PASSWORD=
+MAIL_FROM_ADDRESS=gamejam@ukf.sk
 ```
+
+Spojenie so SMTP serverom musí byť šifrované (STARTTLS na porte 587 alebo TLS na porte 465).
+Ak server šifrovanie nepodporuje, e-mail sa neodošle.
+
+Ak pred serverom stojí ďalší reverse proxy, nastav jeho adresu do `CADDY_TRUSTED_PROXIES` (napr. `10.1.2.3/32`).
+Ak TLS ukončuje tento proxy, nastav `SITE_ADDRESS=:80`.
+
+Limity registrácie a prihlásenia sa počítajú podľa IP adresy návštevníka. Po nasadení over, že sa do aplikácie
+dostáva skutočná IP: prihlás sa do administrácie z dvoch rôznych sietí cez IPv4 a z dvoch cez IPv6 (ak má doména
+AAAA záznam). V audite v administrácii musia byť pri prihláseniach rôzne odtlačky IP. Ak sú rovnaké, server vidí
+namiesto návštevníkov adresu proxy alebo Dockeru. Pri IPv6 sa to stáva, keď Docker preposiela IPv6 spojenia
+cez svoju IPv4 sieť. Vtedy:
+
+- ak je pred serverom fakultná proxy, nastav jej adresu do `CADDY_TRUSTED_PROXIES`,
+- ak ide o IPv6, odstráň AAAA záznam domény, alebo zapni IPv6 v Dockeri (`"ipv6": true` a `"ip6tables": true`
+  v `/etc/docker/daemon.json` a `enable_ipv6: true` pre sieť v `docker-compose.yml`),
+- ak sa to inak vyriešiť nedá, nastav `SHARED_CLIENT_RANGES` na rozsah, z ktorého prichádzajú všetci
+  (napr. `172.16.0.0/12`). Pre tieto adresy platia voľnejšie limity a prihlásenie sa po neúspešných pokusoch
+  iba spomalí.
+
+`SHARED_CLIENT_RANGES` použi aj pre siete, za ktorými je veľa ľudí pod jednou adresou (napr. školská sieť).
+
+## Ochrana osobných údajov
+
+- IP adresy sa ukladajú len ako HMAC a po 30 dňoch sa anonymizujú.
+- Po skončení podujatia sa všetky registračné údaje mažú v administrácii (sekcia Danger zone).
+- Údaje o podujatí a pravidlá registrácie (dátumy, kontakt, prevádzkovateľ, lehota uchovávania, vek, veľkosť tímu,
+  školy, zameranie, dĺžky polí) sú v `apps/web/src/lib/gamejam.json`.
+- Texty súhlasov, informácie o spracúvaní údajov a texty o údajoch v potvrdzovacom e-maile sú v
+  `apps/web/src/lib/legal.json`. Pri zmene textu súhlasu alebo informácií o spracúvaní treba zvýšiť `version`
+  (ukladá sa ku každej registrácii); test `RulesContractTest` na to upozorní.
+- Oba súbory používa web aj API, po zmene stačí `docker compose up -d --build`.
 
 ## Testy
 
 ```bash
-npm run typecheck && npm run lint
-npm run test:e2e        # build + Playwright proti produkčnému serveru s čistou PGlite DB
+docker compose --profile test run --rm api-test
+docker compose --profile test rm -sf db-test
+
+cd apps/web
+npm ci
+npm run typecheck
+npm run lint
+npm run test:e2e
 ```
 
-`/__test/register` je pomocná stránka iba pre E2E testy. Funguje len pri `E2E=1`, inak vracia 404.
+## Licencie
 
-## Bezpečnosť (stručne)
-
-- **Validácia:** všetky vstupy validuje server (zod); údaje o zástupcovi sa ukladajú len pri neplnoletých.
-- **Ochrana registrácie:**
-  - rate limit na úspešné aj neúspešné pokusy,
-  - honeypot,
-  - podpísaný token formulára, ktorý odmietne odoslanie za menej ako 3 s.
-- **Admin:**
-  - scrypt hash hesla,
-  - brute-force ochrana (pokus sa zapíše pred overením, s limitom súbehu),
-  - cookie `__Host-` (httpOnly, Secure, SameSite=Strict),
-  - odhlásenie zneplatní tokeny,
-  - každá stránka, akcia aj export overuje session na serveri.
-- **Hlavičky:**
-  - admin má CSP s nonce,
-  - ďalej HSTS, `frame-ancestors 'none'`, nosniff, Referrer-Policy, Permissions-Policy, COOP/CORP,
-  - admin a osobné údaje sa necachujú (`no-store`, `noindex`).
-- **CSV export:** chránený proti formula injection.
-- **Logy:** bez osobných údajov. IP sa ukladá iba ako HMAC odtlačok a po 30 dňoch sa anonymizuje.
-- **Nezávislý review:** urobil ho samostatný audítor. Všetky nálezy (podvrhnutie IP cez X-Forwarded-For, súbehy pri brute-force, invalidácia session pri odhlásení, enumerácia e-mailov, token formulára, Postgres roly v Dockeri…) sú opravené a pokryté testami.
-- **Voliteľné rozšírenia** (vyžadujú externú službu): CAPTCHA (Cloudflare Turnstile) a potvrdzovanie e-mailov (double opt-in). Pozri `docs/DEPLOY.md`.
-
-## Licencie assetov
-
-Pixel písmo Silkscreen je pod licenciou SIL OFL 1.1 (`public/fonts/SILKSCREEN-OFL.txt`) a je doplnené o slovenské znaky (`scripts/build-pixel-font.py`). Space Mono je tiež pod OFL. Logá partnerov patria ich vlastníkom.
+Písmo Silkscreen a Space Mono sú pod licenciou SIL OFL 1.1 (`apps/web/public/fonts/SILKSCREEN-OFL.txt`).
+Logá partnerov patria ich vlastníkom.

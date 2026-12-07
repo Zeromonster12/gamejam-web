@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
+         colors="true"
+>
+    <testsuites>
+        <testsuite name="Unit">
+            <directory>tests/Unit</directory>
+        </testsuite>
+        <testsuite name="Feature">
+            <directory>tests/Feature</directory>
+        </testsuite>
+    </testsuites>
+    <source>
+        <include>
+            <directory>app</directory>
+        </include>
+    </source>
+    <php>
+        <env name="APP_ENV" value="testing"/>
+        <env name="APP_MAINTENANCE_DRIVER" value="file"/>
+        <env name="BCRYPT_ROUNDS" value="4"/>
+        <env name="BROADCAST_CONNECTION" value="null"/>
+        <env name="CACHE_STORE" value="array"/>
+        <env name="DB_CONNECTION" value="pgsql"/>
+        <env name="DB_DATABASE" value="gamejam_test"/>
+        <env name="DB_URL" value=""/>
+        <env name="APP_KEY" value="base64:5at0t7URCSFZB1SqVjgpFTNUi3Q9ZFH8/IHtj2knvVc="/>
+        <env name="IP_HASH_SECRET" value="test-ip-hash-secret-0123456789"/>
+        <env name="FORM_TOKEN_SECRET" value="test-form-token-secret-0123456789"/>
+        <env name="REGISTRATION_OPEN" value="true"/>
+        <env name="REGISTRATION_EMAILS" value="false"/>
+        <env name="APP_URL" value="http://localhost"/>
+        <env name="SESSION_COOKIE" value="__Host-gj_session"/>
+        <env name="SESSION_ENCRYPT" value="true"/>
+        <env name="SESSION_SECURE_COOKIE" value="true"/>
+        <env name="SESSION_SAME_SITE" value="strict"/>
+        <env name="LOG_CHANNEL" value="null"/>
+        <env name="TRUSTED_PROXIES" value="172.16.0.0/12,10.0.0.0/8,192.168.0.0/16"/>
+        <env name="MAIL_MAILER" value="array"/>
+        <env name="QUEUE_CONNECTION" value="sync"/>
+        <env name="SESSION_DRIVER" value="database"/>
+        <env name="PULSE_ENABLED" value="false"/>
+        <env name="TELESCOPE_ENABLED" value="false"/>
+        <env name="NIGHTWATCH_ENABLED" value="false"/>
+    </php>
+</phpunit>

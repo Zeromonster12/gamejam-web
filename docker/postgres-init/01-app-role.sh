@@ -1,9 +1,4 @@
 #!/bin/sh
-# Spúšťa ho oficiálny obraz postgres IBA pri prvej inicializácii prázdneho volume
-# (/docker-entrypoint-initdb.d). Založí rolu `gamejam_app` len s DML právami:
-#   - aplikácia beží pod gamejam_app (SELECT/INSERT/UPDATE/DELETE, žiadne DDL, nie superuser),
-#   - migrácie bežia pod vlastníkom databázy ($POSTGRES_USER) cez MIGRATION_DATABASE_URL.
-# Existujúci volume: spusti ručne (docs/DEPLOY.md → „Postgres role v Dockeri“).
 set -eu
 : "${APP_DB_PASSWORD:?APP_DB_PASSWORD nie je nastavené}"
 
@@ -22,7 +17,6 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO gamejam_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO gamejam_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO gamejam_app;
--- tabuľky z budúcich migrácií (vytvára ich vlastník) dostanú práva automaticky
 ALTER DEFAULT PRIVILEGES FOR ROLE :"owner" IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO gamejam_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"owner" IN SCHEMA public

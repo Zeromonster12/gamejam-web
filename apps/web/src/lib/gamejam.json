@@ -1,0 +1,37 @@
+{
+  "event": {
+    "name": "GameJam 2027",
+    "startsAt": "2027-02-11T18:00:00+01:00",
+    "endsAt": "2027-02-12T18:00:00+01:00",
+    "dateLabel": "11.–12. 2. 2027",
+    "startLabel": "štvrtok 18:00",
+    "contactEmail": "hrabezhranic@gmail.com",
+    "dataController": "[Prevádzkovateľ – doplniť: názov, adresa, IČO]",
+    "dataRetentionMonthsAfterEvent": 3
+  },
+  "team": { "min": 2, "max": 5 },
+  "ages": { "min": 12, "adult": 18, "max": 99 },
+  "schoolTypes": {
+    "ss": "Stredná škola",
+    "vs": "Vysoká škola"
+  },
+  "focus": {
+    "programovanie": "Programovanie",
+    "grafika": "Grafika / art",
+    "zvuk-hudba": "Zvuk a hudba",
+    "game-design": "Game design",
+    "pribeh": "Príbeh / texty",
+    "testovanie": "Testovanie",
+    "neviem": "Ešte neviem – chcem skúsiť"
+  },
+  "fields": {
+    "firstName": { "min": 1, "max": 60, "label": "Meno" },
+    "lastName": { "min": 1, "max": 80, "label": "Priezvisko" },
+    "schoolName": { "min": 2, "max": 120, "label": "Škola" },
+    "teamName": { "min": 2, "max": 40, "label": "Názov tímu" },
+    "focusNote": { "max": 300, "label": "Poznámka k zameraniu" },
+    "allergies": { "max": 300, "label": "Alergie" },
+    "guardianName": { "max": 120, "label": "Meno zákonného zástupcu" },
+    "guardianContact": { "max": 120, "label": "Kontakt na zákonného zástupcu" }
+  }
+}
